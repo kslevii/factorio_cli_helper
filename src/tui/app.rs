@@ -1,5 +1,6 @@
 use super::input::latin;
 use super::modal::*;
+use crate::cache;
 use crate::calc::{self, BeaconSet, ModuleStack};
 use crate::config::{ANY, Config, beacons_label, modules_label, parse_beacons, parse_modules};
 use crate::data::{Db, Kind};
@@ -48,25 +49,21 @@ pub struct App {
     pub(super) line: TableState,
     pub(super) import: TableState,
     pub(super) setting: TableState,
+    pending_space_age: Option<bool>,
     quit: bool,
 }
 
 impl App {
     pub fn new(db: Db, config: Config) -> Result<App> {
-        let made: BTreeSet<&String> =
-            db.recipes.values().flat_map(|r| r.outputs.iter().map(|o| &o.item)).collect();
-        let mut craftable: Vec<String> = made.into_iter().cloned().collect();
-        craftable.sort_by_key(|item| db.title(item).to_lowercase());
         let shops = workshop::load_all().context("cannot read the workshops")?;
         let problems = config.problems(&db);
         let message = (!problems.is_empty())
             .then(|| Message::Error(format!("Settings: {}", problems.join("; "))));
         let mut app = App {
-            db,
             config,
             shops,
             plan: None,
-            craftable,
+            craftable: craftable(&db),
             focus: Focus::Shops,
             screen: Screen::Main,
             modal: None,
@@ -76,7 +73,9 @@ impl App {
             line: TableState::default(),
             import: TableState::default(),
             setting: TableState::default(),
+            pending_space_age: None,
             quit: false,
+            db,
         };
         app.setting.select(Some(0));
         app.replan();
@@ -121,6 +120,36 @@ impl App {
         if let Err(e) = result {
             self.error(format!("{e:#}"));
         }
+    }
+
+    pub fn load_pending(&mut self) -> bool {
+        let Some(space_age) = self.pending_space_age.take() else { return false };
+        match cache::load(&Config { space_age, ..self.config.clone() }) {
+            Ok(db) => {
+                let missing = space_age && !db.space_age;
+                self.craftable = craftable(&db);
+                self.db = db;
+                let saved = self.edit_config(|c| c.space_age = space_age);
+                let problems = self.config.problems(&self.db);
+                if missing {
+                    self.error("Space Age is not enabled in the game, recipes stay without it");
+                } else if !problems.is_empty() {
+                    self.error(format!("Settings: {}", problems.join("; ")));
+                } else {
+                    self.info(if space_age { "Recipes with Space Age" } else { "Recipes without Space Age" });
+                }
+                self.check(saved);
+            }
+            Err(e) => self.error(format!("{e:#}")),
+        }
+        true
+    }
+
+    fn show_with_quality(&mut self, mut picker: Picker) {
+        if self.db.qualities.len() < 2 {
+            picker.quality = None;
+        }
+        self.modal = Some(Modal::Pick(picker));
     }
 
     fn replan(&mut self) {
@@ -454,7 +483,7 @@ impl App {
         let picker = Picker::new("Machine", rows, PickFor::Machine(i))
             .with_quality(line.quality.as_deref().unwrap_or("normal"))
             .select(&now);
-        self.modal = Some(Modal::Pick(picker));
+        self.show_with_quality(picker);
         Ok(())
     }
 
@@ -519,7 +548,7 @@ impl App {
         let picker = Picker::new(&format!("Modules, {slots} slots"), rows, PickFor::Modules(i))
             .with_quality(quality)
             .select(&now);
-        self.modal = Some(Modal::Pick(picker));
+        self.show_with_quality(picker);
         Ok(())
     }
 
@@ -558,7 +587,7 @@ impl App {
         let picker = Picker::new("Modules in the beacons", rows, PickFor::Beacons(i))
             .with_quality(quality)
             .select(&now);
-        self.modal = Some(Modal::Pick(picker));
+        self.show_with_quality(picker);
         Ok(())
     }
 
@@ -982,15 +1011,18 @@ impl App {
 
     pub(super) fn settings(&self) -> Vec<Setting> {
         let mut rows = vec![
+            Setting::SpaceAge,
             Setting::Furnace,
             Setting::Assembler,
             Setting::Drill,
             Setting::Belt,
-            Setting::BeltStack,
             Setting::Fuel,
             Setting::MiningBonus,
             Setting::Modules(ANY.into()),
         ];
+        if self.db.space_age {
+            rows.insert(5, Setting::BeltStack);
+        }
         rows.extend(self.config.modules.keys().filter(|k| *k != ANY).cloned().map(Setting::Modules));
         rows.push(Setting::Beacons(ANY.into()));
         rows.extend(self.config.beacons.keys().filter(|k| *k != ANY).cloned().map(Setting::Beacons));
@@ -1000,6 +1032,7 @@ impl App {
     pub(super) fn setting_label(&self, setting: &Setting) -> String {
         let machine = |key: &str| if key == ANY { "all machines".into() } else { self.db.title(key) };
         match setting {
+            Setting::SpaceAge => "Space Age".into(),
             Setting::Furnace => "Furnace".into(),
             Setting::Assembler => "Assembler".into(),
             Setting::Drill => "Drill".into(),
@@ -1015,6 +1048,8 @@ impl App {
     pub(super) fn setting_value(&self, setting: &Setting) -> String {
         let c = &self.config;
         match setting {
+            Setting::SpaceAge if c.space_age && !self.db.space_age => "on, but not enabled in the game".into(),
+            Setting::SpaceAge => if c.space_age { "on" } else { "off" }.into(),
             Setting::Furnace => self.db.title(&c.furnace),
             Setting::Assembler => self.db.title(&c.assembler),
             Setting::Drill => self.db.title(&c.drill),
@@ -1085,6 +1120,10 @@ impl App {
         let has = |m: &crate::data::Machine, c: &str| m.categories.iter().any(|x| x == c);
         let c = &self.config;
         let (rows, now) = match setting {
+            Setting::SpaceAge => {
+                self.pending_space_age = Some(!c.space_age);
+                return self.info("Reading recipes from the game...");
+            }
             Setting::Furnace => (self.machine_rows(|m| has(m, "smelting")), c.furnace.clone()),
             Setting::Assembler => (self.machine_rows(|m| has(m, "crafting")), c.assembler.clone()),
             Setting::Drill => (
@@ -1153,7 +1192,7 @@ impl App {
         if matches!(setting, Setting::Modules(_) | Setting::Beacons(_)) {
             picker = picker.with_quality("normal");
         }
-        self.modal = Some(Modal::Pick(picker));
+        self.show_with_quality(picker);
     }
 
     fn setting_prompt(&mut self, setting: &Setting, hint: &str, value: &str) {
@@ -1281,6 +1320,13 @@ fn parse_count(text: &str) -> Result<u32> {
         Ok(n) if n <= 100 => Ok(n),
         _ => bail!("a whole number from 0 to 100 is needed"),
     }
+}
+
+fn craftable(db: &Db) -> Vec<String> {
+    let made: BTreeSet<&String> = db.recipes.values().flat_map(|r| r.outputs.iter().map(|o| &o.item)).collect();
+    let mut items: Vec<String> = made.into_iter().cloned().collect();
+    items.sort_by_key(|item| db.title(item).to_lowercase());
+    items
 }
 
 fn plain(text: &str) -> String {

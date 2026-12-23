@@ -1,6 +1,22 @@
 # fac
 
-A production calculator for Factorio: workshops, modules, beacons, quality. Runs in the terminal and in the browser, takes recipes and icons from the installed game.
+A production calculator for Factorio: workshops, modules, beacons, quality. Runs in the browser and in the terminal, takes recipes and icons from the installed game.
+
+## Web
+
+```bash
+fac web
+```
+
+Opens the workshops in the browser, with icons from the game.
+
+A workshop has three views: "Table", "Diagram" (who gives how much to whom and what share of the item it is) and "Sankey" (the same, the width of a band equals the flow). The "All workshops" page adds up electricity, pollution, fuel and machines of all workshops. It has the same three views: in the combined diagram the output of some workshops covers the imports of others, and "left over" is what nobody took.
+
+The fuel of a workshop is changed by clicking it in the "Energy and pollution" panel. Until one is chosen, `fac set fuel` applies.
+
+The page speaks English and Russian, item and machine titles included. The first visit follows the browser language, the switch is at the bottom of the side panel.
+
+Workshops and settings are shared with the terminal. The server listens on `127.0.0.1` only. Icons are exported from the game once, this takes about a minute.
 
 ## Installation
 
@@ -16,8 +32,8 @@ On the first run `fac` reads the recipes from the game itself. If Factorio is in
 ## Commands
 
 ```bash
-fac                                   # workshops in full screen, help on ?
-fac web                               # the same in the browser with icons
+fac web                               # workshops in the browser
+fac                                   # the same in the terminal, help on ?
 fac iron plate 15/s                   # quick calculation
 fac electronic-circuit 1b --all       # the whole chain down to raw materials
 fac iron-plate 1b -m electric-furnace -M p3 -b 8s3
@@ -47,8 +63,11 @@ fac set modules.electric-furnace 2p2  # only in this one
 fac set beacons 8s3
 fac set recipe.iron-plate casting-iron
 fac set bonus.mining 30%
+fac set space_age off                 # play without the expansion
 fac set furnace                       # reset
 ```
+
+`space_age` is on by default. If the expansion is not installed or is disabled in the game, its content does not appear, nothing has to be set. If you own it but play without it, turn the setting off: `fac` reads the recipes from the game again with the expansion mods disabled, so base recipes get their original ingredients. Your mod list is not changed. The same switch is in the settings of the web page and of the terminal interface. `fac save` always reads a save with the mods enabled in the game.
 
 Modules forbidden for a recipe are skipped. Files are stored in `~/.config/fac`, the `FAC_HOME` variable sets another folder.
 
@@ -64,13 +83,3 @@ Modules forbidden for a recipe are skipped. Files are stored in `~/.config/fac`,
 ## Saves
 
 `fac save` copies a save to a temporary folder, loads the copy in the game without a window together with a small mod (`assets/fac-export`) and samples the state of machines for 10 game seconds. The original file and the mods folder are not changed.
-
-## Web
-
-`fac web` listens on `127.0.0.1` only. Workshops and settings are shared with the terminal. Icons are exported from the game once, this takes about a minute.
-
-The page speaks English and Russian, item and machine titles included. The first visit follows the browser language, the switch is at the bottom of the side panel.
-
-A workshop has three views: "Table", "Diagram" (who gives how much to whom and what share of the item it is) and "Sankey" (the same, the width of a band equals the flow). The "All workshops" page adds up electricity, pollution, fuel and machines of all workshops. It has the same three views: in the combined diagram the output of some workshops covers the imports of others, and "left over" is what nobody took.
-
-The fuel of a workshop is changed by clicking it in the "Energy and pollution" panel. Until one is chosen, `fac set fuel` applies.

@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use fac::config::{self, Config, find_one, parse_beacons, parse_modules, recipe_of};
+use fac::cache;
+use fac::config::{Config, find_one, parse_beacons, parse_modules, recipe_of};
 use fac::data::{Db, Kind};
 use fac::workshop::{self, Amount, Workshop};
 use fac::{game, report, save, solve, tui, web};
@@ -68,7 +69,7 @@ enum Command {
     Show { name: String },
     /// Show the settings
     Config,
-    /// Change a setting: fac set furnace electric-furnace
+    /// Change a setting: fac set furnace electric-furnace, fac set space_age off
     Set {
         key: String,
         /// Empty or "-": reset
@@ -106,6 +107,7 @@ fn run(cli: Cli) -> Result<()> {
     match &cli.command {
         Some(Command::Sync) => {
             let db = sync(&config)?;
+            cache::forget(!config.space_age);
             println!(
                 "Factorio {}: {} recipes, {} machines, {} modules",
                 db.game_version,
@@ -154,8 +156,13 @@ fn run(cli: Cli) -> Result<()> {
             print!("{}", toml::to_string_pretty(&config)?);
         }
         Some(Command::Set { key, value }) => {
-            let db = load_db(&config)?;
+            // These settings must work even when the game data cannot be read.
+            let db = if ["space_age", "factorio"].contains(&key.as_str()) { Db::default() } else { load_db(&config)? };
+            let before = config.space_age;
             config.set(&db, key, value)?;
+            if config.space_age != before && !load_db(&config)?.space_age && config.space_age {
+                println!("Space Age is not enabled in the game, recipes stay without it.");
+            }
             config.save()?;
             println!("Saved to {}", Config::path().display());
         }
@@ -169,7 +176,7 @@ fn run(cli: Cli) -> Result<()> {
                 return Ok(());
             }
             let (title, path) = pick_save(&saves, name.as_deref())?;
-            let db = load_db(&config)?;
+            let db = load_db(&Config { space_age: true, ..config.clone() })?;
             eprintln!("Reading a copy of the save \"{title}\"...");
             let stats = save::scan(&install, &path)?;
             if *json {
@@ -285,16 +292,9 @@ fn pick_save(saves: &[save::SaveFile], query: Option<&str>) -> Result<(String, P
         .with_context(|| format!("no save \"{query}\". List them: fac save --list"))
 }
 
-fn db_path() -> PathBuf {
-    config::home().join("data.json")
-}
-
 fn sync(config: &Config) -> Result<Db> {
-    let install = game::find_install(config)?;
     eprintln!("Reading recipes from the game...");
-    let db = game::dump(&install)?;
-    config::write_file(&db_path(), &serde_json::to_string(&db)?)?;
-    Ok(db)
+    cache::export(config)
 }
 
 fn sync_icons(config: &Config) -> Result<()> {
@@ -304,13 +304,7 @@ fn sync_icons(config: &Config) -> Result<()> {
 }
 
 fn load_db(config: &Config) -> Result<Db> {
-    let db = match std::fs::read_to_string(db_path()) {
-        Ok(text) => match serde_json::from_str(&text) {
-            Ok(db) => db,
-            Err(_) => sync(config)?,
-        },
-        Err(_) => sync(config)?,
-    };
+    let db = cache::read(config).map_or_else(|| sync(config), Ok)?;
     for p in config.problems(&db) {
         eprintln!("Settings: {p}");
     }

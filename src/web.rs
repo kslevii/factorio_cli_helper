@@ -1,3 +1,4 @@
+use crate::cache;
 use crate::calc;
 use crate::config::{self, Config};
 use crate::data::Db;
@@ -13,7 +14,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 const INDEX: &str = include_str!("../assets/web/index.html");
@@ -26,8 +27,15 @@ const STYLE: &str = include_str!("../assets/web/style.css");
 const BODY_LIMIT: u64 = 1 << 20;
 const ICON_KINDS: [&str; 5] = ["item", "fluid", "recipe", "entity", "quality"];
 
+type Dbs = Arc<BTreeMap<Lang, Db>>;
+
+fn localized(db: &Db) -> Dbs {
+    Arc::new(Lang::ALL.map(|lang| (lang, db.localized(lang))).into())
+}
+
 struct App {
-    dbs: BTreeMap<Lang, Db>,
+    // Held while the game exports the data, so that parallel requests do not launch it twice.
+    dbs: Mutex<BTreeMap<bool, Dbs>>,
     fonts: Option<PathBuf>,
     port: u16,
 }
@@ -47,7 +55,7 @@ pub fn run(db: Db, config: Config, port: u16, open: bool) -> Result<()> {
         let _ = std::process::Command::new(program).arg(&url).spawn();
     }
     let fonts = game::find_install(&config).ok().map(|i| i.read_data.join("core/fonts"));
-    let dbs = Lang::ALL.map(|lang| (lang, db.localized(lang))).into();
+    let dbs = Mutex::new(BTreeMap::from([(config.space_age, localized(&db))]));
     let app = Arc::new(App { dbs, fonts, port });
     for request in server.incoming_requests() {
         let app = app.clone();
@@ -89,10 +97,6 @@ fn language(request: &Request) -> Lang {
 }
 
 impl App {
-    fn db(&self) -> &Db {
-        &self.dbs[&i18n::current()]
-    }
-
     fn handle(&self, mut request: Request) {
         let path = request.url().split('?').next().unwrap_or("/").to_string();
         if !self.trusted(&request) {
@@ -155,54 +159,54 @@ impl App {
     }
 
     fn api(&self, method: Method, path: &str, body: &str) -> Result<Option<Value>> {
+        let config = Config::load()?;
+        let page = self.page(config)?;
+        let (db, config) = (page.db(), &page.config);
         Ok(Some(match (method, path) {
             (Method::Get, "/api/data") => {
-                let recipes_for: serde_json::Map<String, Value> = self
-                    .db()
+                let recipes_for: serde_json::Map<String, Value> = db
                     .items
                     .keys()
-                    .map(|i| (i.clone(), json!(self.db().recipes_for(i))))
+                    .map(|i| (i.clone(), json!(db.recipes_for(i))))
                     .collect();
-                let machines_for: serde_json::Map<String, Value> = self
-                    .db()
+                let machines_for: serde_json::Map<String, Value> = db
                     .recipes
                     .keys()
-                    .map(|r| (r.clone(), json!(self.db().machines_for(r))))
+                    .map(|r| (r.clone(), json!(db.machines_for(r))))
                     .collect();
-                let beacon = self.db().beacons.keys().next().cloned().unwrap_or_default();
+                let beacon = db.beacons.keys().next().cloned().unwrap_or_default();
                 let beacon_modules: Vec<&String> =
-                    self.db().modules.keys().filter(|m| calc::beacon_module_allowed(self.db(), &beacon, m)).collect();
+                    db.modules.keys().filter(|m| calc::beacon_module_allowed(db, &beacon, m)).collect();
                 json!({
-                    "db": self.db(),
+                    "db": db,
                     "recipes_for": recipes_for,
                     "machines_for": machines_for,
                     "beacon": beacon,
                     "beacon_modules": beacon_modules,
                 })
             }
-            (Method::Get, "/api/state") => self.state()?,
-            (Method::Get, "/api/total") => self.total()?,
-            (Method::Post, "/api/solve") => self.solved(&Config::load()?, &parse(body)?),
+            (Method::Get, "/api/state") => page.state()?,
+            (Method::Get, "/api/total") => page.total()?,
+            (Method::Post, "/api/solve") => page.solved(&parse(body)?),
             (Method::Post, "/api/expand") => {
                 let Expand { mut workshop, item } = parse(body)?;
-                let config = Config::load()?;
                 match item {
                     Some(item) => {
-                        if !workshop.add_production(self.db(), &config, &item) {
-                            bail!(tr!("nothing makes \"{item}\", it has to be imported", item = self.db().title(&item)));
+                        if !workshop.add_production(db, config, &item) {
+                            bail!(tr!("nothing makes \"{item}\", it has to be imported", item = db.title(&item)));
                         }
                     }
-                    None => workshop.expand(self.db(), &config, &[]),
+                    None => workshop.expand(db, config, &[]),
                 }
-                self.solved(&Config::load()?, &workshop)
+                page.solved(&workshop)
             }
             (Method::Post, "/api/workshop") => {
                 let SaveWorkshop { old_name, mut workshop } = parse(body)?;
                 for goal in &workshop.goals {
-                    goal.amount.check(self.db(), &goal.item)?;
+                    goal.amount.check(db, &goal.item)?;
                 }
-                if let Some(fuel) = workshop.fuel.as_ref().filter(|f| self.db().items.get(*f).is_none_or(|i| i.fuel_value <= 0.0)) {
-                    bail!(tr!("\"{item}\" does not burn", item = self.db().title(fuel)));
+                if let Some(fuel) = workshop.fuel.as_ref().filter(|f| db.items.get(*f).is_none_or(|i| i.fuel_value <= 0.0)) {
+                    bail!(tr!("\"{item}\" does not burn", item = db.title(fuel)));
                 }
                 let others: Vec<Workshop> = workshop::load_all()?
                     .into_iter()
@@ -213,22 +217,23 @@ impl App {
                 if let Some(old) = old_name.filter(|o| workshop::file_name(o) != workshop::file_name(&workshop.name)) {
                     workshop::delete(&old)?;
                 }
-                self.solved(&Config::load()?, &workshop)
+                page.solved(&workshop)
             }
             (Method::Post, "/api/delete") => {
                 let name: String = parse(body)?;
                 workshop::delete(&name)?;
-                self.state()?
+                page.state()?
             }
             (Method::Post, "/api/config") => {
                 let SetConfig { key, value } = parse(body)?;
-                let mut config = Config::load()?;
-                config.set(self.db(), &key, &value)?;
-                config.save()?;
-                self.state()?
+                let mut config = config.clone();
+                config.set(db, &key, &value)?;
+                let page = self.page(config)?;
+                page.config.save()?;
+                page.state()?
             }
             (Method::Get, "/api/saves") => {
-                let install = game::find_install(&Config::load()?)?;
+                let install = game::find_install(config)?;
                 let saves: Vec<Value> = save::list(&install)?
                     .iter()
                     .map(|s| {
@@ -240,35 +245,58 @@ impl App {
             }
             (Method::Post, "/api/scan") => {
                 let Scan { name, use_bonuses } = parse(body)?;
-                let install = game::find_install(&Config::load()?)?;
+                let install = game::find_install(config)?;
                 let file = save::list(&install)?.into_iter().find(|s| s.name == name).with_context(|| tr!("no such save"))?;
                 let stats = save::scan(&install, &file.path)?;
                 if use_bonuses {
-                    let mut config = Config::load()?;
+                    let mut config = config.clone();
                     config.research = stats.bonuses.clone();
                     config.save()?;
                 }
-                json!({"name": name, "summary": save::summary(self.db(), &stats)})
+                let full = self.page(Config { space_age: true, ..config.clone() })?;
+                json!({"name": name, "summary": save::summary(full.db(), &stats)})
             }
             _ => return Ok(None),
         }))
     }
 
+    fn page(&self, config: Config) -> Result<Page> {
+        let mut loaded = self.dbs.lock().unwrap_or_else(|e| e.into_inner());
+        let dbs = match loaded.get(&config.space_age) {
+            Some(dbs) => dbs.clone(),
+            None => {
+                let dbs = localized(&cache::load(&config)?);
+                loaded.insert(config.space_age, dbs.clone());
+                dbs
+            }
+        };
+        Ok(Page { dbs, config })
+    }
+}
+
+struct Page {
+    dbs: Dbs,
+    config: Config,
+}
+
+impl Page {
+    fn db(&self) -> &Db {
+        &self.dbs[&i18n::current()]
+    }
+
     fn state(&self) -> Result<Value> {
-        let config = Config::load()?;
-        let workshops: Vec<Value> = workshop::load_all()?.iter().map(|w| self.solved(&config, w)).collect();
+        let workshops: Vec<Value> = workshop::load_all()?.iter().map(|w| self.solved(w)).collect();
         Ok(json!({
-            "config": config,
-            "problems": config.problems(self.db()),
-            "belt_rate": config.belt_rate(self.db()),
+            "config": self.config,
+            "problems": self.config.problems(self.db()),
+            "belt_rate": self.config.belt_rate(self.db()),
             "workshops": workshops,
         }))
     }
 
     fn total(&self) -> Result<Value> {
-        let config = Config::load()?;
         let plans: Vec<(String, Plan)> =
-            workshop::load_all()?.into_iter().map(|w| (w.name.clone(), solve(self.db(), &config, &w))).collect();
+            workshop::load_all()?.into_iter().map(|w| (w.name.clone(), solve(self.db(), &self.config, &w))).collect();
         let total = total(plans.iter().map(|(name, plan)| (name.as_str(), plan)));
         let line = |g: &crate::graph::Group| {
             json!({
@@ -282,14 +310,15 @@ impl App {
         Ok(json!({"whole": true, "lines": total.groups.iter().map(line).collect::<Vec<_>>(), "graph": graph_json(&total.graph)}))
     }
 
-    fn solved(&self, config: &Config, workshop: &Workshop) -> Value {
-        json!({"workshop": workshop, "plan": self.plan_json(&solve(self.db(), config, workshop))})
+    fn solved(&self, workshop: &Workshop) -> Value {
+        json!({"workshop": workshop, "plan": self.plan_json(&solve(self.db(), &self.config, workshop))})
     }
 
     fn plan_json(&self, plan: &Plan) -> Value {
+        let db = self.db();
         let line = |l: &LinePlan| {
-            let allowed: Vec<&String> = match self.db().recipes.get(&l.recipe) {
-                Some(r) => self.db().modules.keys().filter(|m| calc::module_allowed(self.db(), r, &l.setup.machine, m)).collect(),
+            let allowed: Vec<&String> = match db.recipes.get(&l.recipe) {
+                Some(r) => db.modules.keys().filter(|m| calc::module_allowed(db, r, &l.setup.machine, m)).collect(),
                 None => vec![],
             };
             json!({

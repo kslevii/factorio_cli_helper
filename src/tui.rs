@@ -16,6 +16,9 @@ pub fn run(db: Db, config: Config) -> Result<()> {
     let result = (|| -> Result<()> {
         while !app.should_quit() {
             terminal.draw(|frame| app.render(frame))?;
+            if app.load_pending() {
+                continue;
+            }
             if let Event::Key(key) = event::read()? {
                 app.on_key(key);
             }

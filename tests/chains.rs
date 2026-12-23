@@ -1,3 +1,4 @@
+use fac::cache;
 use fac::calc::{BeaconSet, Setup, rates};
 use fac::config::{Config, home, parse_modules};
 use fac::data::Db;
@@ -11,19 +12,25 @@ use std::collections::BTreeMap;
 #[test]
 #[ignore = "reads data.json from FAC_HOME, made by fac sync"]
 fn every_item_can_be_made_from_raw_materials() {
-    let db: Db = serde_json::from_str(&std::fs::read_to_string(home().join("data.json")).unwrap()).unwrap();
-    let config = Config::default();
+    for (space_age, least) in [(true, 250), (false, 150)] {
+        let config = Config { space_age, ..Config::default() };
+        check_every_item(&cache::load(&config).unwrap(), &config, least);
+    }
+}
+
+fn check_every_item(db: &Db, config: &Config, least: usize) {
     let (mut total, mut bad) = (0, vec![]);
     for item in db.items.keys() {
-        let Ok(mut w) = Workshop::single(&db, &config, item, Amount::PerSecond(1.0)) else { continue };
-        w.expand(&db, &config, &[]);
-        let plan = solve(&db, &config, &w);
+        let Ok(mut w) = Workshop::single(db, config, item, Amount::PerSecond(1.0)) else { continue };
+        w.expand(db, config, &[]);
+        let plan = solve(db, config, &w);
         total += 1;
         if !plan.warnings.is_empty() {
             bad.push(format!("{item}: {}", plan.warnings.join("; ")));
         }
     }
-    assert!(total > 250, "only {total} calculated");
+    println!("space age {}: {total} items", config.space_age);
+    assert!(total > least, "only {total} calculated");
     assert!(bad.is_empty(), "{} of {total}:\n{}", bad.len(), bad.join("\n"));
 }
 

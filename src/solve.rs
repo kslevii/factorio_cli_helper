@@ -80,6 +80,9 @@ pub fn solve(db: &Db, config: &Config, workshop: &Workshop) -> Plan {
         let setup = recipe.and_then(|_| line.resolve(db, config));
         let mut rates = Rates::default();
         match (recipe, &setup) {
+            (None, _) if !config.space_age => {
+                plan.warnings.push(tr!("{recipe}: no such recipe without Space Age", recipe = line.recipe));
+            }
             (None, _) => plan.warnings.push(tr!("No such recipe: {recipe}", recipe = line.recipe)),
             (_, None) => plan.warnings.push(tr!("{recipe}: no suitable machine", recipe = db.title(&line.recipe))),
             (Some(recipe), Some(setup)) => {

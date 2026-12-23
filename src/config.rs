@@ -12,6 +12,7 @@ pub const ANY: &str = "*";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    pub space_age: bool,
     pub furnace: String,
     pub assembler: String,
     pub drill: String,
@@ -29,6 +30,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config {
+            space_age: true,
             furnace: "steel-furnace".into(),
             assembler: "assembling-machine-2".into(),
             drill: "electric-mining-drill".into(),
@@ -79,7 +81,8 @@ impl Config {
     }
 
     pub fn belt_rate(&self, db: &Db) -> f64 {
-        db.belts.get(&self.belt).map_or(15.0, |b| b.speed) * self.belt_stack.max(1) as f64
+        let stack = if db.space_age { self.belt_stack.max(1) } else { 1 };
+        db.belts.get(&self.belt).map_or(15.0, |b| b.speed) * stack as f64
     }
 
     pub fn recipe_for(&self, db: &Db, item: &str) -> Option<String> {
@@ -91,9 +94,11 @@ impl Config {
 
     pub fn machine_for(&self, db: &Db, recipe: &str) -> Option<String> {
         let can = db.machines_for(recipe);
+        let default = Config::default();
         self.prefer
             .iter()
             .chain([&self.furnace, &self.assembler, &self.drill])
+            .chain([&default.furnace, &default.assembler, &default.drill])
             .find(|m| can.contains(m))
             .cloned()
             .or_else(|| can.into_iter().next())
@@ -119,6 +124,8 @@ impl Config {
     pub fn research_productivity(&self, recipe_name: &str, recipe: &Recipe) -> f64 {
         match recipe.kind {
             RecipeKind::Mining => self.research.mining,
+            // Only the expansion has research that raises the productivity of a recipe.
+            RecipeKind::Craft if !self.space_age => 0.0,
             RecipeKind::Craft => self.research.recipes.get(recipe_name).copied().unwrap_or(0.0),
             RecipeKind::Pump => 0.0,
         }
@@ -131,7 +138,9 @@ impl Config {
                 out.push(tr!("{key}: no machine \"{name}\"", key = key, name = name));
             }
         }
-        for name in &self.prefer {
+        // These settings may name expansion content on purpose, they work again once it is back.
+        let (prefer, recipes) = if self.space_age { (&self.prefer[..], Some(&self.recipes)) } else { (&[][..], None) };
+        for name in prefer {
             if !db.machines.contains_key(name) {
                 out.push(tr!("{key}: no machine \"{name}\"", key = "prefer", name = name));
             }
@@ -152,7 +161,7 @@ impl Config {
                 out.push(format!("beacons.{machine}: {e}"));
             }
         }
-        for (item, recipe) in &self.recipes {
+        for (item, recipe) in recipes.into_iter().flatten() {
             if !db.recipes.get(recipe).is_some_and(|r| r.outputs.iter().any(|o| &o.item == item)) {
                 out.push(tr!("recipes.{item}: recipe \"{recipe}\" does not make this item", item = item, recipe = recipe));
             }
@@ -181,6 +190,13 @@ impl Config {
             Ok(n / 100.0)
         };
         match (head, tail) {
+            ("space_age", None) => {
+                self.space_age = match value.to_lowercase().as_str() {
+                    "" | "-" | "on" | "yes" | "true" | "1" => true,
+                    "off" | "no" | "false" | "0" => false,
+                    _ => bail!(tr!("on or off is needed")),
+                }
+            }
             ("furnace", None) if clear => self.furnace = default.furnace,
             ("furnace", None) => self.furnace = machine_with("smelting", tr!("a furnace"))?,
             ("assembler", None) if clear => self.assembler = default.assembler,
@@ -246,7 +262,7 @@ impl Config {
                 }
             }
             _ => bail!(tr!(
-                "no setting \"{key}\". Available: furnace, assembler, drill, belt, belt_stack, fuel, prefer, factorio, modules[.machine], beacons[.machine], recipe.<item>, bonus.mining, bonus.<recipe>",
+                "no setting \"{key}\". Available: space_age, furnace, assembler, drill, belt, belt_stack, fuel, prefer, factorio, modules[.machine], beacons[.machine], recipe.<item>, bonus.mining, bonus.<recipe>",
                 key = key
             )),
         }

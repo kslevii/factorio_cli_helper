@@ -250,3 +250,33 @@ fn returned_coolant_is_topped_up() {
     assert_eq!(plan.imports[0].item, "raw");
     assert!((plan.imports[0].rate - 5.0).abs() < 1e-6, "{}", plan.imports[0].rate);
 }
+
+#[test]
+fn settings_without_space_age() {
+    let mut db = db();
+    let mut config = Config::default();
+    config.set(&db, "belt_stack", "4").unwrap();
+    config.set(&db, "bonus.iron-plate", "50%").unwrap();
+    config.recipes.insert("iron-plate".into(), "casting-on-another-planet".into());
+    config.prefer.push("cryogenic-plant".into());
+    config.drill = "big-mining-drill".into();
+    db.space_age = true;
+    close(config.belt_rate(&db), 60.0, 1e-9, "stacks of 4");
+    close(config.research_productivity("iron-plate", &db.recipes["iron-plate"]), 0.5, 1e-9, "bonus");
+    assert_eq!(config.problems(&db).iter().filter(|p| p.contains("cryogenic") || p.contains("another-planet")).count(), 2);
+
+    config.set(&db, "space_age", "off").unwrap();
+    assert!(!config.space_age && config.set(&db, "space_age", "maybe").is_err());
+    db.space_age = false;
+    close(config.belt_rate(&db), 15.0, 1e-9, "no stacks");
+    close(config.research_productivity("iron-plate", &db.recipes["iron-plate"]), 0.0, 1e-9, "no bonus");
+    assert!(!config.problems(&db).iter().any(|p| p.contains("cryogenic") || p.contains("another-planet")));
+    assert_eq!(config.machine_for(&db, "mine:iron-ore").as_deref(), Some("electric-mining-drill"));
+
+    let lines = vec![Line::new("casting-on-another-planet"), plain("iron-plate", "stone-furnace")];
+    let plan = solve(&db, &config, &shop(&[("iron-plate", Amount::PerSecond(1.0))], lines));
+    assert_eq!(plan.warnings, ["casting-on-another-planet: no such recipe without Space Age"]);
+    close(plan.lines[1].machines, 3.2, 1e-9, "other lines still work");
+    config.set(&db, "space_age", "").unwrap();
+    assert!(config.space_age);
+}

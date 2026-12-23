@@ -29,6 +29,7 @@ export interface Machine {
 }
 
 export interface Db {
+  space_age: boolean;
   items: Record<string, Item>;
   recipes: Record<string, Recipe>;
   machines: Record<string, Machine>;
@@ -136,6 +137,7 @@ export interface Entry {
 }
 
 export interface Config {
+  space_age: boolean;
   furnace: string;
   assembler: string;
   drill: string;
@@ -180,6 +182,7 @@ export interface MachineRow {
 
 export interface FlowRow {
   item: string;
+  title: string;
   made: number;
   used: number;
   deficit: boolean;

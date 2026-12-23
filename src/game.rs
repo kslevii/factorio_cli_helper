@@ -43,6 +43,17 @@ impl Install {
         Some(Install { exe, read_data, user_dir })
     }
 
+    fn expansion_mods(&self) -> Vec<String> {
+        let official = fs::read_dir(&self.read_data).into_iter().flatten().flatten();
+        official
+            .filter_map(|entry| {
+                let info = fs::read_to_string(entry.path().join("info.json")).ok()?;
+                let info: Value = serde_json::from_str(&info).ok()?;
+                (info["expansion_required"] == true).then(|| info["name"].as_str().map(String::from))?
+            })
+            .collect()
+    }
+
     pub fn version(&self) -> Result<String> {
         let path = self.read_data.join("base/info.json");
         let text = fs::read_to_string(&path).with_context(|| tr!("cannot read {path}", path = path.display()))?;
@@ -71,12 +82,12 @@ pub fn find_install(config: &Config) -> Result<Install> {
         .with_context(|| tr!("Factorio not found. Set the path: fac set factorio /path/to/factorio"))
 }
 
-pub fn dump(install: &Install) -> Result<Db> {
+pub fn dump(install: &Install, space_age: bool) -> Result<Db> {
     // The game runs only one --dump-* flag per launch and writes titles in one language.
     let (data, names) = std::thread::scope(|s| {
         let play = |lang: Lang, flag: &'static str| {
             s.spawn(move || {
-                let run = RunDir::new(install, lang, None)?;
+                let run = RunDir::new(install, lang, space_age, None)?;
                 run.play(install, &[flag])?;
                 Ok::<_, anyhow::Error>(run)
             })
@@ -85,14 +96,17 @@ pub fn dump(install: &Install) -> Result<Db> {
         let names = Lang::ALL.map(|lang| (lang, play(lang, "--dump-prototype-locale")));
         (data.join().expect("export thread"), names.map(|(lang, run)| (lang, run.join().expect("export thread"))))
     });
-    let dump = data?.read_json("data-raw-dump.json")?;
+    let data = data?;
+    let dump = data.read_json("data-raw-dump.json")?;
     let names = names.into_iter().map(|(lang, run)| Ok((lang, run?))).collect::<Result<Vec<_>>>()?;
     let folders: Vec<(Lang, PathBuf)> = names.iter().map(|(lang, run)| (*lang, run.output())).collect();
-    Db::from_dump(&dump, &folders, &install.version()?)
+    let mut db = Db::from_dump(&dump, &folders, &install.version()?)?;
+    db.space_age = data.has_mod("space-age");
+    Ok(db)
 }
 
 pub fn dump_icons(install: &Install, target: &Path) -> Result<()> {
-    let run = RunDir::new(install, Lang::En, None)?;
+    let run = RunDir::new(install, Lang::En, true, None)?;
     run.play(install, &["--dump-icon-sprites"])?;
     replace_icons(&run.output(), target)
 }
@@ -153,7 +167,7 @@ impl Drop for RunDir {
 }
 
 impl RunDir {
-    pub(crate) fn new(install: &Install, lang: Lang, extra: Option<ExtraMod>) -> Result<RunDir> {
+    pub(crate) fn new(install: &Install, lang: Lang, space_age: bool, extra: Option<ExtraMod>) -> Result<RunDir> {
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
         let run = RunDir { root: std::env::temp_dir().join(format!("fac-{}-{id}", std::process::id())) };
@@ -170,7 +184,8 @@ impl RunDir {
             ),
         )?;
         fs::write(run.root.join("steam_appid.txt"), STEAM_APP_ID)?;
-        run.link_mods(&install.user_dir.join("mods"), extra)?;
+        let disabled = if space_age { vec![] } else { install.expansion_mods() };
+        run.link_mods(&install.user_dir.join("mods"), &disabled, extra)?;
         Ok(run)
     }
 
@@ -192,7 +207,14 @@ impl RunDir {
         serde_json::from_reader(std::io::BufReader::new(file)).with_context(|| tr!("cannot parse {name}", name = name))
     }
 
-    fn link_mods(&self, from: &Path, extra: Option<ExtraMod>) -> Result<()> {
+    // The game rewrites mod-list.json on start and adds the official mods it has found.
+    fn has_mod(&self, name: &str) -> bool {
+        let list = fs::read_to_string(self.mods().join("mod-list.json")).unwrap_or_default();
+        let list: Value = serde_json::from_str(&list).unwrap_or_default();
+        list["mods"].as_array().is_some_and(|mods| mods.iter().any(|m| m["name"] == name && m["enabled"] == true))
+    }
+
+    fn link_mods(&self, from: &Path, disabled: &[String], extra: Option<ExtraMod>) -> Result<()> {
         let mut list = json!({"mods": []});
         for entry in fs::read_dir(from).into_iter().flatten().flatten() {
             let (path, name) = (entry.path(), entry.file_name());
@@ -209,6 +231,10 @@ impl RunDir {
                 Some(n) if !n.starts_with('.') => symlink(&path, &self.mods().join(name))?,
                 _ => {}
             }
+        }
+        if let Some(mods) = list["mods"].as_array_mut() {
+            mods.retain(|m| disabled.iter().all(|name| m["name"] != **name));
+            mods.extend(disabled.iter().map(|name| json!({"name": name, "enabled": false})));
         }
         if let Some(extra) = extra {
             let dir = self.mods().join(extra.name);
@@ -292,7 +318,9 @@ fn symlink(from: &Path, to: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{log_error, replace_icons};
+    use super::{Install, RunDir, log_error, replace_icons};
+    use crate::i18n::Lang;
+    use serde_json::{Value, json};
     use std::fs;
 
     #[test]
@@ -301,6 +329,30 @@ mod tests {
         assert_eq!(log_error(log).unwrap(), "Error MainLoop.cpp:1: Exception at tick 60\nattempt to index nil");
         assert_eq!(log_error("   0.1 Factorio initialised\n   0.2 Goodbye\n"), None);
         assert!(log_error("Steam requires game restart, restarting...\n").unwrap().contains("Steam"));
+    }
+
+    #[test]
+    fn expansion_mods_are_disabled_only_in_the_copy() {
+        let root = std::env::temp_dir().join(format!("fac-mods-{}", std::process::id()));
+        let install = Install { exe: root.join("exe"), read_data: root.join("data"), user_dir: root.join("user") };
+        for (name, expansion) in [("base", false), ("space-age", true), ("quality", true)] {
+            fs::create_dir_all(install.read_data.join(name)).unwrap();
+            let info = json!({"name": name, "expansion_required": expansion});
+            fs::write(install.read_data.join(name).join("info.json"), info.to_string()).unwrap();
+        }
+        fs::create_dir_all(install.user_dir.join("mods")).unwrap();
+        let list = json!({"mods": [{"name": "base", "enabled": true}, {"name": "space-age", "enabled": true}, {"name": "other", "enabled": true}]});
+        let original = install.user_dir.join("mods/mod-list.json");
+        fs::write(&original, list.to_string()).unwrap();
+
+        let with = RunDir::new(&install, Lang::En, true, None).unwrap();
+        assert!(with.has_mod("space-age") && with.has_mod("other"));
+        let without = RunDir::new(&install, Lang::En, false, None).unwrap();
+        assert!(without.has_mod("base") && without.has_mod("other") && !without.has_mod("space-age"));
+        let copy: Value = serde_json::from_str(&fs::read_to_string(without.mods().join("mod-list.json")).unwrap()).unwrap();
+        assert!(copy["mods"].as_array().unwrap().contains(&json!({"name": "quality", "enabled": false})));
+        assert_eq!(fs::read_to_string(&original).unwrap(), list.to_string());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

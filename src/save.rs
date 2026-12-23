@@ -138,7 +138,7 @@ pub fn scan(install: &Install, save: &Path) -> Result<SaveStats> {
             ("control.lua", include_str!("../assets/fac-export/control.lua").to_string()),
         ],
     };
-    let run = RunDir::new(install, i18n::current(), Some(exporter))?;
+    let run = RunDir::new(install, i18n::current(), true, Some(exporter))?;
     let copy = run.path("save.zip");
     std::fs::copy(save, &copy).with_context(|| tr!("cannot copy {path}", path = save.display()))?;
     let copy = copy.to_str().with_context(|| tr!("the path of the temporary folder is not UTF-8"))?;

@@ -369,6 +369,7 @@ fn settings_change_plans_and_are_saved() {
     let _home = Home::new();
     let mut app = plates();
     press(&mut app, KeyCode::Char('s'));
+    press(&mut app, KeyCode::Down);
     press(&mut app, KeyCode::Enter);
     enter(&mut app, "stone");
     assert_eq!(Config::load().unwrap().furnace, "stone-furnace");
@@ -424,4 +425,42 @@ fn ctrl_c_quits_from_any_window() {
         app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
         assert!(app.should_quit());
     }
+}
+
+#[test]
+fn space_age_can_be_turned_off() {
+    let home = Home::new();
+    let mut with = db();
+    with.space_age = true;
+    let mut without = db();
+    without.recipes.remove("casting-iron");
+    without.qualities.retain(|name, _| name == "normal");
+    std::fs::write(home.dir.join("data.json"), serde_json::to_string(&with).unwrap()).unwrap();
+    std::fs::write(home.dir.join("data-without-space-age.json"), serde_json::to_string(&without).unwrap()).unwrap();
+
+    let mut app = App::new(with, Config::load().unwrap()).unwrap();
+    press(&mut app, KeyCode::Char('n'));
+    enter(&mut app, "iron plat");
+    enter(&mut app, "15/s");
+    press(&mut app, KeyCode::Char('s'));
+    assert!(screen(&mut app, 80, 24).contains("Stack height on a belt"));
+    press(&mut app, KeyCode::Enter);
+    assert!(screen(&mut app, 80, 24).contains("Reading recipes from the game"));
+    assert!(app.load_pending() && !app.load_pending());
+    assert!(!Config::load().unwrap().space_age);
+    let text = screen(&mut app, 80, 24);
+    assert!(text.contains("Recipes without Space Age") && !text.contains("Stack height on a belt"), "{text}");
+
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('m'));
+    assert!(!screen(&mut app, 80, 24).contains("Quality:"));
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('r'));
+    assert!(app.status().unwrap().contains("no other recipes"));
+
+    press(&mut app, KeyCode::Char('s'));
+    press(&mut app, KeyCode::Enter);
+    assert!(app.load_pending());
+    assert!(Config::load().unwrap().space_age);
+    assert!(screen(&mut app, 80, 24).contains("Stack height on a belt"));
 }

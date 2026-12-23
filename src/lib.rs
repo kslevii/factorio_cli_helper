@@ -1,3 +1,4 @@
+pub mod cache;
 pub mod calc;
 pub mod config;
 pub mod data;

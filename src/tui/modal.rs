@@ -37,6 +37,7 @@ pub struct Row {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Setting {
+    SpaceAge,
     Furnace,
     Assembler,
     Drill,

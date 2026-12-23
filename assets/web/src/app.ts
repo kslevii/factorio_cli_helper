@@ -17,6 +17,7 @@ let page: { kind: PageKind; name: string | null } = { kind: "shop", name: null }
 const savedMode = localStorage.getItem("mode");
 let mode: Mode = savedMode === "scheme" || savedMode === "sankey" ? savedMode : "table";
 let totalBusy = false;
+let switchingGame = false;
 const scan: { saves: SaveFile[] | null; loading: boolean; busy: boolean; name: string; result: ScanResult | null } = {
   saves: null, loading: false, busy: false, name: "", result: null,
 };
@@ -70,6 +71,15 @@ function setConfig(key: string, value: string | number): Promise<true | undefine
 }
 
 const dialog = byId("dialog") as HTMLDialogElement;
+function setSpaceAge(on: boolean): void {
+  switchingGame = true;
+  render();
+  attempt(async () => {
+    await api<State>("/api/config", { key: "space_age", value: on ? "on" : "off" });
+    await load(lang);
+  }).then(() => { switchingGame = false; render(); });
+}
+
 function openDialog(heading: string, body: Child, footer?: Child): void {
   dialog.replaceChildren(
     h("header", {}, h("h2", { id: "dialog-title" }, heading),
@@ -144,7 +154,9 @@ function addGoal(): void {
   });
 }
 
-function qualityRow(current: string, choose: (quality: string) => unknown): HTMLElement {
+const hasQuality = (): boolean => Object.keys(db().qualities).length > 1;
+function qualityRow(current: string, choose: (quality: string) => unknown): Child {
+  if (!hasQuality()) return null;
   const all = Object.entries(db().qualities).sort((a, b) => a[1].level - b[1].level);
   return h("div", { class: "row small", role: "group", "aria-label": tr("Quality") }, all.map(([name, q]) =>
     h("button", { class: "slot" + (name === current ? " on" : ""), type: "button", title: q.title, "aria-label": q.title,
@@ -177,7 +189,7 @@ function pickMachine(index: number): void {
         slot(machineIcon(name)), m.title,
         h("span", { class: "sub" }, tr("speed {speed}, module slots {slots}", { speed: num(m.speed), slots: m.uses_modules ? m.module_slots : 0 })));
     })),
-    h("div", {}, h("p", { class: "sub" }, tr("Machine quality")), qualityRow(setup.quality, (q) => apply((l) => { l.quality = q; }))),
+    hasQuality() && h("div", {}, h("p", { class: "sub" }, tr("Machine quality")), qualityRow(setup.quality, (q) => apply((l) => { l.quality = q; }))),
   ], [
     (line.machine || line.quality) && h("button", { class: "quiet", type: "button",
       onclick: () => apply((l) => { delete l.machine; delete l.quality; }) }, tr("Reset to the settings")),
@@ -211,7 +223,7 @@ function slotEditor(size: number, allowed: string[], stacks: ModuleStack[], chan
     changed(gather(slots));
     draw();
   };
-  const draw = () => root.replaceChildren(
+  const draw = () => root.replaceChildren(...flatten([
     h("div", { class: "row" }, Array.from({ length: size }, (_, i) => {
       const m = slots[i];
       const label = m ? title(m.name) : tr("Empty slot");
@@ -230,7 +242,7 @@ function slotEditor(size: number, allowed: string[], stacks: ModuleStack[], chan
       changed(gather(slots));
       draw();
     }),
-  );
+  ]));
   draw();
   return root;
 }
@@ -279,7 +291,7 @@ function pickBeacons(index: number): void {
       } })),
     slotEditor(size, data.beacon_modules, set.modules, (m) => { set.modules = m; }),
     h("button", { class: "quiet", type: "button", onclick: () => { sets.splice(i, 1); draw(); } }, tr("Remove")),
-    h("div", {}, h("span", { class: "sub" }, tr("Beacon"))), qualityRow(set.quality, (q) => { set.quality = q; draw(); }))));
+    hasQuality() && h("div", {}, h("span", { class: "sub" }, tr("Beacon"))), qualityRow(set.quality, (q) => { set.quality = q; draw(); }))));
   draw();
   openDialog(tr("Beacons at each machine"), [
     list,
@@ -522,26 +534,35 @@ function settingsView(): Child[] {
   const fuels = Object.entries(db().items).filter(([, i]) => i.fuel_categories.includes("chemical")).sort((a, b) => a[1].fuel_value - b[1].fuel_value).map(([n]) => n);
   const belts = Object.entries(db().belts).sort((a, b) => a[1].speed - b[1].speed).map(([n]) => n);
   const withSlots = Object.entries(db().machines).filter(([, m]) => m.uses_modules && m.module_slots).map(([n]) => n);
-  const own = Object.keys({ ...c.modules, ...c.beacons }).filter((m) => m !== "*");
-  const bonuses = Object.entries(c.research.recipes);
+  const own = Object.keys({ ...c.modules, ...c.beacons }).filter((m) => m !== "*" && db().machines[m]);
+  const bonuses = c.space_age ? Object.entries(c.research.recipes) : [];
+  const instead = machines((x) => ["metallurgy", "electromagnetics", "cryogenics", "organic"].includes(x));
+  const gameNote = switchingGame ? tr("Reading recipes from the game, this takes a few seconds...")
+    : c.space_age && !db().space_age ? tr("Space Age is not enabled in the game, so its recipes are not here.")
+      : tr("Turn it off if you play without the expansion: its items, machines and quality disappear, and base recipes get their original ingredients.");
   return [
     h("div", { class: "head" }, h("h1", {}, tr("Settings"))),
     state.problems.length ? h("div", { class: "notes" }, state.problems.map((p) => h("p", { class: "warn" }, p))) : null,
     h("div", { class: "stack" },
+      h("section", { class: "panel" }, h("h2", {}, tr("Game")),
+        h("div", { class: "setting" }, h("span", {}, "Space Age"), h("div", { class: "tabs plain", role: "group", "aria-label": "Space Age" },
+          ([[true, tr("On")], [false, tr("Off")]] as const).map(([on, label]) =>
+            h("button", { type: "button", disabled: switchingGame, "aria-pressed": String(on === c.space_age), onclick: () => on !== c.space_age && setSpaceAge(on) }, label)))),
+        h("p", { class: "sub" }, gameNote)),
       h("section", { class: "panel" }, h("h2", {}, tr("Default machines")),
         choice(tr("Furnace"), "furnace", machines((x) => x === "smelting"), c.furnace, machineIcon),
         choice(tr("Assembling machine"), "assembler", machines((x) => x === "crafting").filter((n) => n.startsWith("assembling") || n === c.assembler), c.assembler, machineIcon),
         choice(tr("Mining drill"), "drill", machines((x) => x === "mining:basic-solid"), c.drill, machineIcon),
         choice(tr("Fuel"), "fuel", fuels, c.fuel, itemIcon),
-        h("div", { class: "setting" }, h("span", {}, tr("Use instead of them when they can run the recipe")), h("div", { class: "row" },
-          machines((x) => ["metallurgy", "electromagnetics", "cryogenics", "organic"].includes(x)).map((n) => {
+        instead.length > 0 && h("div", { class: "setting" }, h("span", {}, tr("Use instead of them when they can run the recipe")), h("div", { class: "row" },
+          instead.map((n) => {
             const on = c.prefer.includes(n);
             const next = on ? c.prefer.filter((p) => p !== n) : [...c.prefer, n];
             return h("button", { class: "slot" + (on ? " on" : ""), type: "button", title: title(n), "aria-label": title(n), "aria-pressed": String(on), onclick: () => setConfig("prefer", next.join(",") || "-") }, machineIcon(n));
           })))),
       h("section", { class: "panel" }, h("h2", {}, tr("Belt")),
         choice(tr("Type"), "belt", belts, c.belt, itemIcon),
-        h("div", { class: "setting" }, h("span", {}, tr("Items per stack")), h("div", { class: "row" }, [1, 2, 3, 4].map((n) =>
+        db().space_age && h("div", { class: "setting" }, h("span", {}, tr("Items per stack")), h("div", { class: "row" }, [1, 2, 3, 4].map((n) =>
           h("button", { class: "slot" + (n === c.belt_stack ? " on" : ""), type: "button", "aria-pressed": String(n === c.belt_stack), onclick: () => setConfig("belt_stack", n) }, n)))),
         h("p", { class: "sub" }, tr("A full belt carries {n} items per second", { n: num(state.belt_rate) }))),
       h("section", { class: "panel" }, h("h2", {}, tr("Default modules and beacons")),
@@ -614,7 +635,7 @@ function saveView(): Child[] {
 
 function surfaceView(s: Surface): HTMLElement {
   const machineRow = (m: MachineRow) => h("tr", {},
-    h("td", {}, h("div", { class: "pair small" }, slot(machineIcon(m.machine), { quality: m.quality, label: title(m.machine) }),
+    h("td", {}, h("div", { class: "pair small" }, slot(machineIcon(m.machine), { quality: m.quality, label: m.machine_title }),
       m.product ? itemIcon(m.product) : null, m.recipe ? m.recipe_title : m.machine_title)),
     h("td", { class: "num" }, m.count),
     h("td", { class: "num" }, h("span", { class: m.working >= 0.8 ? "good" : m.working < 0.3 ? "warn" : null }, Math.round(m.working * 100) + "%")),
@@ -623,7 +644,7 @@ function surfaceView(s: Surface): HTMLElement {
     h("td", { class: "num" }, m.max_rate ? num(m.rate) : ""),
     h("td", { class: "num" }, m.max_rate ? num(m.max_rate) : ""));
   const flowRow = (f: FlowRow) => h("tr", {},
-    h("td", {}, h("div", { class: "pair small" }, slot(itemIcon(f.item)), title(f.item))),
+    h("td", {}, h("div", { class: "pair small" }, slot(itemIcon(f.item)), f.title)),
     h("td", { class: "num" }, num(f.made / 60)), h("td", { class: "num" }, num(f.used / 60)),
     h("td", { class: "num" }, h("span", { class: f.deficit ? "warn" : null }, (f.made > f.used ? "+" : "") + num((f.made - f.used) / 60))));
   const table = (heads: [string, 1?][], rows: Child[]) => h("div", { class: "scroll" }, h("table", {},

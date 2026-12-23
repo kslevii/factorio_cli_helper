@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Db {
     pub game_version: String,
+    // No serde default on purpose, like in `translations`.
+    pub space_age: bool,
     pub items: BTreeMap<String, Item>,
     pub recipes: BTreeMap<String, Recipe>,
     pub machines: BTreeMap<String, Machine>,

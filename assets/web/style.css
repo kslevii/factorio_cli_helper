@@ -96,6 +96,7 @@ td:last-child, th:last-child { padding-right: 0; }
 .empty .btn { margin-top: 16px; }
 
 .tabs { display: inline-flex; justify-self: start; gap: 2px; margin-bottom: 12px; padding: 2px; background: var(--slot); border-radius: 3px; }
+.tabs.plain { margin: 0; }
 .tabs button { padding: 5px 14px; border-radius: 2px; color: var(--muted); }
 .tabs button:hover { color: var(--text); }
 .tabs button[aria-pressed=true] { background: var(--raised); color: var(--title); font-weight: 600; }
