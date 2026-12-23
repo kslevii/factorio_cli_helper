@@ -1,0 +1,8 @@
+{
+  "name": "fac-export",
+  "version": "0.1.0",
+  "title": "fac export",
+  "author": "fac",
+  "factorio_version": "FACTORIO_VERSION",
+  "dependencies": ["base"]
+}

@@ -1,0 +1,76 @@
+# fac
+
+A production calculator for Factorio: workshops, modules, beacons, quality. Runs in the terminal and in the browser, takes recipes and icons from the installed game.
+
+## Installation
+
+Needs Rust, Node.js 18 or newer (compiles the web page) and Factorio 2.x.
+
+```bash
+npm ci --prefix assets/web
+cargo install --path . --root ~/.local
+```
+
+On the first run `fac` reads the recipes from the game itself. If Factorio is in an unusual place: `fac set factorio /path/to/the/executable`.
+
+## Commands
+
+```bash
+fac                                   # workshops in full screen, help on ?
+fac web                               # the same in the browser with icons
+fac iron plate 15/s                   # quick calculation
+fac electronic-circuit 1b --all       # the whole chain down to raw materials
+fac iron-plate 1b -m electric-furnace -M p3 -b 8s3
+fac save                              # statistics of the newest save
+fac save gleba --use-bonuses          # another save, research bonuses go to the settings
+fac sync                              # read the recipes again after an update or a change of mods
+```
+
+Items are found by prototype name and by their English or Russian title in the game.
+
+Amount: `15/s`, `900/m`, `1b` (belt), `10x` (machines).
+
+Modules: `p3` fills all slots, `2p3,2s3` splits them, `p3@legendary` sets the quality. Letters: s speed, p productivity, e efficiency, q quality.
+
+Beacons: `8s3` is eight beacons full of speed module 3. `4s3,4s2` is two sets. `8@epic:s3+e3` sets the beacon quality and mixes modules.
+
+## Settings
+
+`fac config` shows them, `fac set` changes them:
+
+```bash
+fac set furnace electric-furnace      # default furnace
+fac set assembler assembling-machine-3
+fac set belt fast-transport-belt
+fac set modules p3                    # in all machines
+fac set modules.electric-furnace 2p2  # only in this one
+fac set beacons 8s3
+fac set recipe.iron-plate casting-iron
+fac set bonus.mining 30%
+fac set furnace                       # reset
+```
+
+Modules forbidden for a recipe are skipped. Files are stored in `~/.config/fac`, the `FAC_HOME` variable sets another folder.
+
+## How it calculates
+
+- Speed, productivity and consumption follow the formulas of Factorio 2.1. `tests/engine.rs` checks them against measurements taken from game 2.1.28.
+- A workshop is solved as a linear program: meet the goals with the least imports. That is why oil with cracking and loops like Kovarex enrichment work.
+- The number of beacons means "how many reach each machine". Beacon power is not included in the total: it depends on the layout.
+- Pollution is the machine's base value multiplied by its energy consumption and the pollution bonus of modules. 28 measurements from the game are in `tests/fixtures/pollution_2_1_28.json`. Spores of agricultural towers are not counted.
+- Furnace fuel is taken from the same workshop if it makes any, otherwise it is shown apart from the imports.
+- Oil and other fluid fields are calculated at a yield of 100%.
+
+## Saves
+
+`fac save` copies a save to a temporary folder, loads the copy in the game without a window together with a small mod (`assets/fac-export`) and samples the state of machines for 10 game seconds. The original file and the mods folder are not changed.
+
+## Web
+
+`fac web` listens on `127.0.0.1` only. Workshops and settings are shared with the terminal. Icons are exported from the game once, this takes about a minute.
+
+The page speaks English and Russian, item and machine titles included. The first visit follows the browser language, the switch is at the bottom of the side panel.
+
+A workshop has three views: "Table", "Diagram" (who gives how much to whom and what share of the item it is) and "Sankey" (the same, the width of a band equals the flow). The "All workshops" page adds up electricity, pollution, fuel and machines of all workshops. It has the same three views: in the combined diagram the output of some workshops covers the imports of others, and "left over" is what nobody took.
+
+The fuel of a workshop is changed by clicking it in the "Energy and pollution" panel. Until one is chosen, `fac set fuel` applies.

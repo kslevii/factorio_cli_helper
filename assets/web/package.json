@@ -1,0 +1,11 @@
+{
+  "name": "fac-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "7.1.2"
+  }
+}

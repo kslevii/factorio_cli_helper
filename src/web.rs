@@ -1,0 +1,380 @@
+use crate::calc;
+use crate::config::{self, Config};
+use crate::data::Db;
+use crate::game;
+use crate::graph::{Graph, Node, graph, total};
+use crate::i18n::{self, Lang, tr};
+use crate::save;
+use crate::solve::{Flow, LinePlan, Plan, solve};
+use crate::workshop::{self, Workshop};
+use anyhow::{Context, Result, anyhow, bail};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tiny_http::{Header, Method, Request, Response, Server};
+
+const INDEX: &str = include_str!("../assets/web/index.html");
+const SCRIPTS: [(&str, &str); 3] = [
+    ("/app.js", include_str!(concat!(env!("OUT_DIR"), "/web/app.js"))),
+    ("/core.js", include_str!(concat!(env!("OUT_DIR"), "/web/core.js"))),
+    ("/graph.js", include_str!(concat!(env!("OUT_DIR"), "/web/graph.js"))),
+];
+const STYLE: &str = include_str!("../assets/web/style.css");
+const BODY_LIMIT: u64 = 1 << 20;
+const ICON_KINDS: [&str; 5] = ["item", "fluid", "recipe", "entity", "quality"];
+
+struct App {
+    dbs: BTreeMap<Lang, Db>,
+    fonts: Option<PathBuf>,
+    port: u16,
+}
+
+pub fn icons_dir() -> PathBuf {
+    config::home().join("icons")
+}
+
+pub fn run(db: Db, config: Config, port: u16, open: bool) -> Result<()> {
+    let server = Server::http(("127.0.0.1", port))
+        .map_err(|e| anyhow!("cannot take port {port}: {e}. To use another one: fac web --port 8090"))?;
+    let port = server.server_addr().to_ip().map_or(port, |a| a.port());
+    let url = format!("http://localhost:{port}");
+    println!("Workshops are open at {url}\nPress Ctrl+C to stop");
+    if open {
+        let program = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        let _ = std::process::Command::new(program).arg(&url).spawn();
+    }
+    let fonts = game::find_install(&config).ok().map(|i| i.read_data.join("core/fonts"));
+    let dbs = Lang::ALL.map(|lang| (lang, db.localized(lang))).into();
+    let app = Arc::new(App { dbs, fonts, port });
+    for request in server.incoming_requests() {
+        let app = app.clone();
+        std::thread::spawn(move || i18n::with(language(&request), || app.handle(request)));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct SaveWorkshop {
+    #[serde(default)]
+    old_name: Option<String>,
+    workshop: Workshop,
+}
+
+#[derive(Deserialize)]
+struct Expand {
+    workshop: Workshop,
+    #[serde(default)]
+    item: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SetConfig {
+    key: String,
+    value: String,
+}
+
+#[derive(Deserialize)]
+struct Scan {
+    name: String,
+    #[serde(default)]
+    use_bonuses: bool,
+}
+
+fn language(request: &Request) -> Lang {
+    let header = request.headers().iter().find(|h| h.field.equiv("Accept-Language"));
+    header.map_or(Lang::default(), |h| Lang::from_header(h.value.as_str()))
+}
+
+impl App {
+    fn db(&self) -> &Db {
+        &self.dbs[&i18n::current()]
+    }
+
+    fn handle(&self, mut request: Request) {
+        let path = request.url().split('?').next().unwrap_or("/").to_string();
+        if !self.trusted(&request) {
+            let _ = request.respond(Response::from_string("foreign origin").with_status_code(403));
+            return;
+        }
+        let get = *request.method() == Method::Get;
+        let file = match path.as_str() {
+            "/" if get => Some((INDEX.as_bytes().to_vec(), "text/html; charset=utf-8")),
+            "/ru.json" if get => Some((i18n::RU.as_bytes().to_vec(), "application/json; charset=utf-8")),
+            "/style.css" if get => Some((STYLE.as_bytes().to_vec(), "text/css; charset=utf-8")),
+            p if get && p.starts_with("/icons/") => icon(&icons_dir(), &p[7..]).map(|b| (b, "image/png")),
+            "/fonts/regular.ttf" if get => self.font("Lilittium-Regular.ttf"),
+            "/fonts/semibold.ttf" if get => self.font("Lilittium-SemiBold.ttf"),
+            p if get => SCRIPTS
+                .iter()
+                .find(|(path, _)| *path == p)
+                .map(|(_, script)| (script.as_bytes().to_vec(), "text/javascript; charset=utf-8")),
+            _ => None,
+        };
+        if let Some((body, kind)) = file {
+            let cache = if kind.contains("charset") { "no-cache" } else { "max-age=3600" };
+            let _ = request.respond(
+                Response::from_data(body).with_header(header("Content-Type", kind)).with_header(header("Cache-Control", cache)),
+            );
+            return;
+        }
+        let mut body = String::new();
+        let result = request
+            .as_reader()
+            .take(BODY_LIMIT)
+            .read_to_string(&mut body)
+            .with_context(|| tr!("cannot read the request"))
+            .and_then(|_| self.api(request.method().clone(), &path, &body));
+        let (status, value) = match result {
+            Ok(Some(value)) => (200, value),
+            Ok(None) => (404, json!({"error": tr!("no such page")})),
+            Err(e) => (400, json!({"error": format!("{e:#}")})),
+        };
+        let _ = request.respond(
+            Response::from_string(value.to_string())
+                .with_status_code(status)
+                .with_header(header("Content-Type", "application/json; charset=utf-8"))
+                .with_header(header("Cache-Control", "no-store")),
+        );
+    }
+
+    fn font(&self, file: &str) -> Option<(Vec<u8>, &'static str)> {
+        std::fs::read(self.fonts.as_ref()?.join(file)).ok().map(|b| (b, "font/ttf"))
+    }
+
+    // Keeps pages from the internet from changing workshops through the browser.
+    fn trusted(&self, request: &Request) -> bool {
+        let value = |name: &'static str| {
+            request.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str().to_string())
+        };
+        let hosts = [format!("localhost:{}", self.port), format!("127.0.0.1:{}", self.port)];
+        value("Host").is_some_and(|h| hosts.contains(&h))
+            && value("Origin").is_none_or(|o| hosts.iter().any(|h| o == format!("http://{h}")))
+    }
+
+    fn api(&self, method: Method, path: &str, body: &str) -> Result<Option<Value>> {
+        Ok(Some(match (method, path) {
+            (Method::Get, "/api/data") => {
+                let recipes_for: serde_json::Map<String, Value> = self
+                    .db()
+                    .items
+                    .keys()
+                    .map(|i| (i.clone(), json!(self.db().recipes_for(i))))
+                    .collect();
+                let machines_for: serde_json::Map<String, Value> = self
+                    .db()
+                    .recipes
+                    .keys()
+                    .map(|r| (r.clone(), json!(self.db().machines_for(r))))
+                    .collect();
+                let beacon = self.db().beacons.keys().next().cloned().unwrap_or_default();
+                let beacon_modules: Vec<&String> =
+                    self.db().modules.keys().filter(|m| calc::beacon_module_allowed(self.db(), &beacon, m)).collect();
+                json!({
+                    "db": self.db(),
+                    "recipes_for": recipes_for,
+                    "machines_for": machines_for,
+                    "beacon": beacon,
+                    "beacon_modules": beacon_modules,
+                })
+            }
+            (Method::Get, "/api/state") => self.state()?,
+            (Method::Get, "/api/total") => self.total()?,
+            (Method::Post, "/api/solve") => self.solved(&Config::load()?, &parse(body)?),
+            (Method::Post, "/api/expand") => {
+                let Expand { mut workshop, item } = parse(body)?;
+                let config = Config::load()?;
+                match item {
+                    Some(item) => {
+                        if !workshop.add_production(self.db(), &config, &item) {
+                            bail!(tr!("nothing makes \"{item}\", it has to be imported", item = self.db().title(&item)));
+                        }
+                    }
+                    None => workshop.expand(self.db(), &config, &[]),
+                }
+                self.solved(&Config::load()?, &workshop)
+            }
+            (Method::Post, "/api/workshop") => {
+                let SaveWorkshop { old_name, mut workshop } = parse(body)?;
+                for goal in &workshop.goals {
+                    goal.amount.check(self.db(), &goal.item)?;
+                }
+                if let Some(fuel) = workshop.fuel.as_ref().filter(|f| self.db().items.get(*f).is_none_or(|i| i.fuel_value <= 0.0)) {
+                    bail!(tr!("\"{item}\" does not burn", item = self.db().title(fuel)));
+                }
+                let others: Vec<Workshop> = workshop::load_all()?
+                    .into_iter()
+                    .filter(|w| old_name.as_ref() != Some(&w.name))
+                    .collect();
+                workshop.name = workshop::unique_name(&others, &workshop.name);
+                workshop::save(&workshop)?;
+                if let Some(old) = old_name.filter(|o| workshop::file_name(o) != workshop::file_name(&workshop.name)) {
+                    workshop::delete(&old)?;
+                }
+                self.solved(&Config::load()?, &workshop)
+            }
+            (Method::Post, "/api/delete") => {
+                let name: String = parse(body)?;
+                workshop::delete(&name)?;
+                self.state()?
+            }
+            (Method::Post, "/api/config") => {
+                let SetConfig { key, value } = parse(body)?;
+                let mut config = Config::load()?;
+                config.set(self.db(), &key, &value)?;
+                config.save()?;
+                self.state()?
+            }
+            (Method::Get, "/api/saves") => {
+                let install = game::find_install(&Config::load()?)?;
+                let saves: Vec<Value> = save::list(&install)?
+                    .iter()
+                    .map(|s| {
+                        let modified = s.modified.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                        json!({"name": s.name, "size": s.size, "modified": modified})
+                    })
+                    .collect();
+                json!(saves)
+            }
+            (Method::Post, "/api/scan") => {
+                let Scan { name, use_bonuses } = parse(body)?;
+                let install = game::find_install(&Config::load()?)?;
+                let file = save::list(&install)?.into_iter().find(|s| s.name == name).with_context(|| tr!("no such save"))?;
+                let stats = save::scan(&install, &file.path)?;
+                if use_bonuses {
+                    let mut config = Config::load()?;
+                    config.research = stats.bonuses.clone();
+                    config.save()?;
+                }
+                json!({"name": name, "summary": save::summary(self.db(), &stats)})
+            }
+            _ => return Ok(None),
+        }))
+    }
+
+    fn state(&self) -> Result<Value> {
+        let config = Config::load()?;
+        let workshops: Vec<Value> = workshop::load_all()?.iter().map(|w| self.solved(&config, w)).collect();
+        Ok(json!({
+            "config": config,
+            "problems": config.problems(self.db()),
+            "belt_rate": config.belt_rate(self.db()),
+            "workshops": workshops,
+        }))
+    }
+
+    fn total(&self) -> Result<Value> {
+        let config = Config::load()?;
+        let plans: Vec<(String, Plan)> =
+            workshop::load_all()?.into_iter().map(|w| (w.name.clone(), solve(self.db(), &config, &w))).collect();
+        let total = total(plans.iter().map(|(name, plan)| (name.as_str(), plan)));
+        let line = |g: &crate::graph::Group| {
+            json!({
+                "recipe": g.recipe,
+                "setup": {"machine": g.machine},
+                "machines": g.machines,
+                "build": g.build,
+                "shops": g.shops,
+            })
+        };
+        Ok(json!({"whole": true, "lines": total.groups.iter().map(line).collect::<Vec<_>>(), "graph": graph_json(&total.graph)}))
+    }
+
+    fn solved(&self, config: &Config, workshop: &Workshop) -> Value {
+        json!({"workshop": workshop, "plan": self.plan_json(&solve(self.db(), config, workshop))})
+    }
+
+    fn plan_json(&self, plan: &Plan) -> Value {
+        let line = |l: &LinePlan| {
+            let allowed: Vec<&String> = match self.db().recipes.get(&l.recipe) {
+                Some(r) => self.db().modules.keys().filter(|m| calc::module_allowed(self.db(), r, &l.setup.machine, m)).collect(),
+                None => vec![],
+            };
+            json!({
+                "allowed_modules": allowed,
+                "recipe": l.recipe,
+                "setup": l.setup,
+                "machines": l.machines,
+                "build": l.machines_ceil(),
+                "inputs": flows(&l.inputs),
+                "outputs": flows(&l.outputs),
+                "effect": l.rates.effect,
+                "crafts_per_sec": l.rates.crafts_per_sec,
+                "electricity": l.electricity,
+                "pollution": l.pollution,
+                "fuel": l.fuel.as_ref().map(|f| json!({"item": f.item, "rate": f.rate})),
+            })
+        };
+        json!({
+            "lines": plan.lines.iter().map(line).collect::<Vec<_>>(),
+            "imports": flows(&plan.imports),
+            "outputs": flows(&plan.outputs),
+            "surplus": flows(&plan.surplus),
+            "electricity": plan.electricity,
+            "pollution": plan.pollution,
+            "graph": graph_json(&graph(plan)),
+            "fuel": flows(&plan.fuel),
+            "warnings": plan.warnings,
+        })
+    }
+}
+
+fn graph_json(graph: &Graph) -> Value {
+    let node = |(i, node): (usize, &Node)| {
+        let (kind, item) = match node {
+            Node::Line(line) => return json!({"kind": "line", "line": line}),
+            Node::Import(item) => ("import", item),
+            Node::Goal(item) => ("goal", item),
+            Node::Surplus(item) => ("surplus", item),
+        };
+        let rate: f64 = graph.links.iter().filter(|l| l.from == i || l.to == i).map(|l| l.rate).sum();
+        json!({"kind": kind, "item": item, "rate": rate})
+    };
+    let link = |l: &crate::graph::Link| json!({"from": l.from, "to": l.to, "item": l.item, "rate": l.rate, "share": l.share});
+    json!({
+        "nodes": graph.nodes.iter().enumerate().map(node).collect::<Vec<_>>(),
+        "links": graph.links.iter().map(link).collect::<Vec<_>>(),
+    })
+}
+
+fn parse<T: serde::de::DeserializeOwned>(body: &str) -> Result<T> {
+    serde_json::from_str(body).with_context(|| tr!("cannot parse the request"))
+}
+
+fn header(name: &str, value: &str) -> Header {
+    Header::from_bytes(name, value).expect("header made of constants")
+}
+
+fn icon(dir: &Path, path: &str) -> Option<Vec<u8>> {
+    let (kind, file) = path.split_once('/')?;
+    let name = file.strip_suffix(".png")?;
+    let safe = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
+    if !safe || !ICON_KINDS.contains(&kind) {
+        return None;
+    }
+    std::fs::read(dir.join(kind).join(file)).ok()
+}
+
+fn flows(list: &[Flow]) -> Value {
+    json!(list.iter().map(|f| json!({"item": f.item, "rate": f.rate})).collect::<Vec<_>>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icon_path_stays_inside_the_folder() {
+        let dir = std::env::temp_dir().join(format!("fac-web-icons-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("item")).unwrap();
+        std::fs::write(dir.join("item/iron-plate.png"), b"png").unwrap();
+        std::fs::write(dir.join("secret.png"), b"secret").unwrap();
+        assert_eq!(icon(&dir, "item/iron-plate.png").unwrap(), b"png");
+        for bad in ["item/../secret.png", "../secret.png", "item/%2e%2e/secret.png", "other/iron-plate.png", "item/.png"] {
+            assert!(icon(&dir, bad).is_none(), "{bad}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
