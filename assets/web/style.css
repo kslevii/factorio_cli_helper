@@ -71,8 +71,8 @@ main { padding: 20px 24px 48px; min-width: 0; outline: none; }
 .head { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 16px; }
 .head .name { flex: 1 1 240px; min-width: 0; font-size: 24px; font-weight: 600; color: var(--title); background: none; border: 0; border-bottom: 1px solid transparent; padding: 2px 0; }
 .head .name:hover, .head .name:focus { border-bottom-color: var(--line); outline: none; }
-.goals { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
-.goal { display: flex; flex-wrap: wrap; max-width: 100%; align-items: center; gap: 10px; background: var(--frame); padding: 8px 10px; border-radius: 3px; }
+.goals { display: grid; grid-template-columns: auto auto auto auto 1fr; gap: 4px 10px; margin-bottom: 20px; }
+.goal { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; justify-items: start; align-items: center; background: var(--frame); padding: 8px 10px; border-radius: 3px; }
 .goal input { width: 5.5em; }
 input, select { background: #171617; border: 1px solid var(--line); border-radius: 2px; padding: 5px 8px; min-width: 0; }
 .panel { background: var(--frame); border-radius: 3px; padding: 12px 14px 14px; }
@@ -179,4 +179,6 @@ label.field { display: grid; gap: 4px; }
   #side { height: auto; position: static; max-height: 45vh; }
   main { padding: 16px 12px 40px; }
   .setting { grid-template-columns: 1fr; }
+  .goals { grid-template-columns: minmax(0, 1fr); }
+  .goal { display: flex; flex-wrap: wrap; gap: 10px; }
 }
