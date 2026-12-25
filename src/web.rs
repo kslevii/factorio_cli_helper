@@ -26,6 +26,7 @@ const SCRIPTS: [(&str, &str); 3] = [
 const STYLE: &str = include_str!("../assets/web/style.css");
 const BODY_LIMIT: u64 = 1 << 20;
 const ICON_KINDS: [&str; 5] = ["item", "fluid", "recipe", "entity", "quality"];
+const BUILT_IN_ICONS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/icons.rs"));
 
 type Dbs = Arc<BTreeMap<Lang, Db>>;
 
@@ -34,7 +35,6 @@ fn localized(db: &Db) -> Dbs {
 }
 
 struct App {
-    // Held while the game exports the data, so that parallel requests do not launch it twice.
     dbs: Mutex<BTreeMap<bool, Dbs>>,
     fonts: Option<PathBuf>,
     port: u16,
@@ -160,7 +160,7 @@ impl App {
 
     fn api(&self, method: Method, path: &str, body: &str) -> Result<Option<Value>> {
         let config = Config::load()?;
-        let page = self.page(config)?;
+        let page = self.page(config);
         let (db, config) = (page.db(), &page.config);
         Ok(Some(match (method, path) {
             (Method::Get, "/api/data") => {
@@ -228,7 +228,7 @@ impl App {
                 let SetConfig { key, value } = parse(body)?;
                 let mut config = config.clone();
                 config.set(db, &key, &value)?;
-                let page = self.page(config)?;
+                let page = self.page(config);
                 page.config.save()?;
                 page.state()?
             }
@@ -253,24 +253,18 @@ impl App {
                     config.research = stats.bonuses.clone();
                     config.save()?;
                 }
-                let full = self.page(Config { space_age: true, ..config.clone() })?;
+                let full = self.page(Config { space_age: true, ..config.clone() });
                 json!({"name": name, "summary": save::summary(full.db(), &stats)})
             }
             _ => return Ok(None),
         }))
     }
 
-    fn page(&self, config: Config) -> Result<Page> {
+    fn page(&self, config: Config) -> Page {
         let mut loaded = self.dbs.lock().unwrap_or_else(|e| e.into_inner());
-        let dbs = match loaded.get(&config.space_age) {
-            Some(dbs) => dbs.clone(),
-            None => {
-                let dbs = localized(&cache::load(&config)?);
-                loaded.insert(config.space_age, dbs.clone());
-                dbs
-            }
-        };
-        Ok(Page { dbs, config })
+        let space_age = config.space_age;
+        let dbs = loaded.entry(space_age).or_insert_with(|| localized(&cache::load(space_age))).clone();
+        Page { dbs, config }
     }
 }
 
@@ -383,7 +377,11 @@ fn icon(dir: &Path, path: &str) -> Option<Vec<u8>> {
     if !safe || !ICON_KINDS.contains(&kind) {
         return None;
     }
-    std::fs::read(dir.join(kind).join(file)).ok()
+    std::fs::read(dir.join(kind).join(file)).ok().or_else(|| built_in_icon(name).map(<[u8]>::to_vec))
+}
+
+fn built_in_icon(name: &str) -> Option<&'static [u8]> {
+    BUILT_IN_ICONS.binary_search_by_key(&name, |(icon, _)| icon).ok().map(|at| BUILT_IN_ICONS[at].1)
 }
 
 fn flows(list: &[Flow]) -> Value {
@@ -405,5 +403,19 @@ mod tests {
             assert!(icon(&dir, bad).is_none(), "{bad}");
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn built_in_icons_work_without_the_game() {
+        let nowhere = Path::new("/nonexistent");
+        for path in ["item/iron-plate.png", "recipe/iron-plate.png", "entity/electric-furnace.png", "fluid/water.png", "item/coal.png"] {
+            assert!(icon(nowhere, path).unwrap().starts_with(b"\x89PNG"), "{path}");
+        }
+        assert!(icon(nowhere, "item/no-such-item.png").is_none());
+        let db = cache::built_in(true);
+        for (name, bytes) in BUILT_IN_ICONS {
+            assert!(built_in_icon(name) == Some(*bytes), "{name}");
+            assert!(db.items.contains_key(*name) || db.recipes.contains_key(*name), "{name}");
+        }
     }
 }

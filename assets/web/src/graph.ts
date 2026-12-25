@@ -1,4 +1,4 @@
-import { db, h, itemIcon, itemPath, num, perSecond, share, slot, svg, title, tr } from "./core.js";
+import { db, h, image, itemIcon, itemKind, itemPath, num, perSecond, share, short, slot, svg, title, tr } from "./core.js";
 import type { Child } from "./core.js";
 import type { Drawing, GraphLink, GraphNode } from "./types.js";
 
@@ -13,11 +13,15 @@ interface Layout {
   y: number[];
   height: number;
 }
+interface Icon {
+  path: string;
+  name: string;
+}
 interface NodeInfo {
   kind: GraphNode["kind"];
   item: string;
-  icon: string;
-  machine?: string;
+  icon: Icon;
+  machine?: Icon;
   text: string;
   label: string;
 }
@@ -201,19 +205,30 @@ const BAR = { w: 12, gap: 150, label: 84 };
 
 const goalName = (plan: Drawing): string => (plan.whole ? tr("Left over") : tr("Goal"));
 
+const itemImage = (item: string): Icon => ({ path: itemKind(item), name: item });
+
+function nodeIcon({ path, name }: Icon, x: number, y: number, size: number): SVGImageElement {
+  const label = short(name);
+  const icon = svg("image", { href: `/icons/${path}.png`, x, y, width: size, height: size });
+  icon.addEventListener("error", () => icon.replaceWith(
+    svg("text", { class: "none", x: x + size / 2, y: y + size / 2 + 4, "text-anchor": "middle" }, label)), { once: true });
+  return icon;
+}
+
 function describe(plan: Drawing): NodeInfo[] {
   return plan.graph.nodes.map((node): NodeInfo => {
     if (node.kind === "line") {
       const line = plan.lines[node.line];
       const recipe = db().recipes[line.recipe];
       const main = recipe.outputs[0].item;
-      const icon = recipe.kind === "Craft" && recipe.outputs.length > 1 ? `/icons/recipe/${line.recipe}.png` : itemPath(main);
-      return { kind: "line", item: main, icon, machine: `/icons/entity/${line.setup.machine}.png`, text: num(line.build),
+      const icon = recipe.kind === "Craft" && recipe.outputs.length > 1
+        ? { path: `recipe/${line.recipe}`, name: line.recipe } : itemImage(main);
+      return { kind: "line", item: main, icon, machine: { path: `entity/${line.setup.machine}`, name: line.setup.machine }, text: num(line.build),
         label: tr("{recipe}: {machine} x{build} (exactly {exact})", { recipe: recipe.title, machine: title(line.setup.machine), build: line.build, exact: num(line.machines) }) +
           (line.shops ? tr(". Workshops: {list}", { list: line.shops.map(([name, n]) => `${name} ${n}`).join(", ") }) : "") };
     }
     const what = { import: tr("Imports"), goal: goalName(plan), surplus: tr("Surplus") }[node.kind];
-    return { kind: node.kind, item: node.item, icon: itemPath(node.item), text: perSecond(node.rate), label: `${what}: ${title(node.item)}, ${perSecond(node.rate)}` };
+    return { kind: node.kind, item: node.item, icon: itemImage(node.item), text: perSecond(node.rate), label: `${what}: ${title(node.item)}, ${perSecond(node.rate)}` };
   });
 }
 
@@ -318,11 +333,11 @@ export function flowView(plan: Drawing, sankey: boolean): Child {
       svg("rect", { x: left, y: mid - tall / 2, width: w, height: tall, rx: sankey ? 1 : 3, style: `--own:${color(n.item)}` }),
       sankey
         ? [svg("rect", { class: "hit", x: left, y: mid - 14, width: w + BAR.label, height: 28 }),
-           svg("image", { href: n.icon, x: left + w + 6, y: mid - 12, width: 24, height: 24 }),
+           nodeIcon(n.icon, left + w + 6, mid - 12, 24),
            svg("text", { x: left + w + 34, y: mid + 5 }, n.text)]
-        : [svg("image", { href: n.icon, x: left + 8, y: mid - 18, width: 36, height: 36 }),
+        : [nodeIcon(n.icon, left + 8, mid - 18, 36),
            n.machine
-             ? [svg("image", { href: n.machine, x: left + 55, y: mid - 21, width: 22, height: 22 }), svg("text", { x: left + 66, y: mid + 18, "text-anchor": "middle" }, n.text)]
+             ? [nodeIcon(n.machine, left + 55, mid - 21, 22), svg("text", { x: left + 66, y: mid + 18, "text-anchor": "middle" }, n.text)]
              : svg("text", { x: left + 67, y: mid + 5, "text-anchor": "middle", class: n.text.length > 6 ? "long" : null }, n.text)]);
   });
   picture.append(...paths, ...boxes);
@@ -362,5 +377,5 @@ function splitTable(plan: Drawing, info: NodeInfo[]): Child {
       h("td", { class: "num" }, num(r.total)),
       h("td", {}, h("div", { class: "row small" }, r.to.map(([v, t]) =>
         h("span", { class: "part", title: tr("{node}. Takes {rate}", { node: info[v].label, rate: perSecond(t.rate) }) },
-          h("img", { class: "icon", src: info[v].icon, alt: info[v].label }), shareText(info[v].kind, share(t.share))))))))))));
+          Object.assign(image(info[v].icon.path, info[v].icon.name), { alt: info[v].label }), shareText(info[v].kind, share(t.share))))))))))));
 }

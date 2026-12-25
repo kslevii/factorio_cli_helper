@@ -537,9 +537,8 @@ function settingsView(): Child[] {
   const own = Object.keys({ ...c.modules, ...c.beacons }).filter((m) => m !== "*" && db().machines[m]);
   const bonuses = c.space_age ? Object.entries(c.research.recipes) : [];
   const instead = machines((x) => ["metallurgy", "electromagnetics", "cryogenics", "organic"].includes(x));
-  const gameNote = switchingGame ? tr("Reading recipes from the game, this takes a few seconds...")
-    : c.space_age && !db().space_age ? tr("Space Age is not enabled in the game, so its recipes are not here.")
-      : tr("Turn it off if you play without the expansion: its items, machines and quality disappear, and base recipes get their original ingredients.");
+  const gameNote = c.space_age && !db().space_age ? tr("Space Age is not enabled in the game, so its recipes are not here.")
+    : tr("Turn it off if you play without the expansion: its items, machines and quality disappear, and base recipes get their original ingredients.");
   return [
     h("div", { class: "head" }, h("h1", {}, tr("Settings"))),
     state.problems.length ? h("div", { class: "notes" }, state.problems.map((p) => h("p", { class: "warn" }, p))) : null,

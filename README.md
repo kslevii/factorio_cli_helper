@@ -1,6 +1,6 @@
 # fac
 
-A production calculator for Factorio: workshops, modules, beacons, quality. Runs in the browser and in the terminal, takes recipes and icons from the installed game.
+A production calculator for Factorio: workshops, modules, beacons, quality. Runs in the browser and in the terminal. Recipes of Factorio 2.1.28 are built in, the game is needed only to read saves.
 
 ## Web
 
@@ -8,7 +8,7 @@ A production calculator for Factorio: workshops, modules, beacons, quality. Runs
 fac web
 ```
 
-Opens the workshops in the browser, with icons from the game.
+Opens the workshops in the browser.
 
 A workshop has three views: "Table", "Diagram" (who gives how much to whom and what share of the item it is) and "Sankey" (the same, the width of a band equals the flow). The "All workshops" page adds up electricity, pollution, fuel and machines of all workshops. It has the same three views: in the combined diagram the output of some workshops covers the imports of others, and "left over" is what nobody took.
 
@@ -16,18 +16,26 @@ The fuel of a workshop is changed by clicking it in the "Energy and pollution" p
 
 The page speaks English and Russian, item and machine titles included. The first visit follows the browser language, the switch is at the bottom of the side panel.
 
-Workshops and settings are shared with the terminal. The server listens on `127.0.0.1` only. Icons are exported from the game once, this takes about a minute.
+Workshops and settings are shared with the terminal. The server listens on `127.0.0.1` only.
 
 ## Installation
 
-Needs Rust, Node.js 18 or newer (compiles the web page) and Factorio 2.x.
+Building needs Rust and Node.js 18 or newer (compiles the web page).
 
 ```bash
 npm ci --prefix assets/web
 cargo install --path . --root ~/.local
 ```
 
-On the first run `fac` reads the recipes from the game itself. If Factorio is in an unusual place: `fac set factorio /path/to/the/executable`.
+## Recipes and icons
+
+The recipes with and without Space Age are built in. So are 130 icons, cut from the pictures on the [artwork page](https://www.factorio.com/game/artwork) of Factorio. Other items, Space Age included, show the first letters of their name.
+
+`fac sync` reads the recipes and all icons from the installed game, this takes about two minutes. It is needed for mods, for another version of the game and for the full set of icons. What it has read replaces the built-in data. To go back, delete `data.json`, `data-without-space-age.json` and `icons` in `~/.config/fac`.
+
+If Factorio is in an unusual place: `fac set factorio /path/to/the/executable`.
+
+Factorio pictures belong to Wube Software and are subject to the [terms of the game](https://www.factorio.com/terms-of-service).
 
 ## Commands
 
@@ -39,7 +47,7 @@ fac electronic-circuit 1b --all       # the whole chain down to raw materials
 fac iron-plate 1b -m electric-furnace -M p3 -b 8s3
 fac save                              # statistics of the newest save
 fac save gleba --use-bonuses          # another save, research bonuses go to the settings
-fac sync                              # read the recipes again after an update or a change of mods
+fac sync                              # read recipes and icons from the installed game
 ```
 
 Items are found by prototype name and by their English or Russian title in the game.
@@ -67,7 +75,7 @@ fac set space_age off                 # play without the expansion
 fac set furnace                       # reset
 ```
 
-`space_age` is on by default. If the expansion is not installed or is disabled in the game, its content does not appear, nothing has to be set. If you own it but play without it, turn the setting off: `fac` reads the recipes from the game again with the expansion mods disabled, so base recipes get their original ingredients. Your mod list is not changed. The same switch is in the settings of the web page and of the terminal interface. `fac save` always reads a save with the mods enabled in the game.
+`space_age` is on by default. If you play without the expansion, turn it off: its content disappears and base recipes get their original ingredients. `fac sync` reads both sets of recipes, the one without the expansion with its mods disabled. Your mod list is not changed. The same switch is in the settings of the web page and of the terminal interface. `fac save` always reads a save with the mods enabled in the game.
 
 Modules forbidden for a recipe are skipped. Files are stored in `~/.config/fac`, the `FAC_HOME` variable sets another folder.
 
@@ -82,4 +90,4 @@ Modules forbidden for a recipe are skipped. Files are stored in `~/.config/fac`,
 
 ## Saves
 
-`fac save` copies a save to a temporary folder, loads the copy in the game without a window together with a small mod (`assets/fac-export`) and samples the state of machines for 10 game seconds. The original file and the mods folder are not changed.
+`fac save` copies a save to a temporary folder, loads the copy in the installed game without a window together with a small mod (`assets/fac-export`) and samples the state of machines for 10 game seconds. The original file and the mods folder are not changed.

@@ -1,6 +1,6 @@
 use fac::cache;
 use fac::calc::{BeaconSet, Setup, rates};
-use fac::config::{Config, home, parse_modules};
+use fac::config::{Config, parse_modules};
 use fac::data::Db;
 use fac::graph::{Node, graph};
 use fac::save::SaveStats;
@@ -10,11 +10,12 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 #[test]
-#[ignore = "reads data.json from FAC_HOME, made by fac sync"]
 fn every_item_can_be_made_from_raw_materials() {
     for (space_age, least) in [(true, 250), (false, 150)] {
         let config = Config { space_age, ..Config::default() };
-        check_every_item(&cache::load(&config).unwrap(), &config, least);
+        let db = cache::built_in(space_age);
+        assert_eq!(db.space_age, space_age);
+        check_every_item(&db, &config, least);
     }
 }
 
@@ -37,7 +38,7 @@ fn check_every_item(db: &Db, config: &Config, least: usize) {
 #[test]
 #[ignore = "needs a report: fac save --json > stats.json, then FAC_SAVE=stats.json"]
 fn calculator_matches_save() {
-    let db: Db = serde_json::from_str(&std::fs::read_to_string(home().join("data.json")).unwrap()).unwrap();
+    let db = cache::load(true);
     let stats: SaveStats =
         serde_json::from_str(&std::fs::read_to_string(std::env::var("FAC_SAVE").unwrap()).unwrap()).unwrap();
     let (mut machines, mut groups, mut unpowered, mut bad) = (0, 0, 0, vec![]);
@@ -81,9 +82,8 @@ fn calculator_matches_save() {
 }
 
 #[test]
-#[ignore = "reads data.json from FAC_HOME, made by fac sync"]
 fn flows_match_factoriolab() {
-    let db: Db = serde_json::from_str(&std::fs::read_to_string(home().join("data.json")).unwrap()).unwrap();
+    let db = cache::built_in(true);
     let lab: Value = serde_json::from_str(include_str!("fixtures/factoriolab_flow.json")).unwrap();
     let mut config = Config::default();
     config.set(&db, "bonus.mining", "10%").unwrap();

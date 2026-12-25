@@ -138,13 +138,14 @@ export function title(name: string): string {
   return name;
 }
 
+export const short = (name: string): string => title(name).slice(0, 3);
 export function image(path: string, name: string): HTMLImageElement {
-  const label = title(name);
+  const label = short(name);
   const img = h("img", { class: "icon", src: `/icons/${path}.png`, alt: "", loading: "lazy" });
-  img.addEventListener("error", () => img.replaceWith(h("span", { class: "icon none" }, label.slice(0, 3))), { once: true });
+  img.addEventListener("error", () => img.replaceWith(h("span", { class: "icon none" }, label)), { once: true });
   return img;
 }
-const itemKind = (name: string): string => `${db().items[name]?.fluid ? "fluid" : "item"}/${name}`;
+export const itemKind = (name: string): string => `${db().items[name]?.fluid ? "fluid" : "item"}/${name}`;
 export const itemPath = (name: string): string => `/icons/${itemKind(name)}.png`;
 export const itemIcon = (name: string): HTMLImageElement => image(itemKind(name), name);
 export const machineIcon = (name: string): HTMLImageElement => image(`entity/${name}`, name);
@@ -154,8 +155,13 @@ export function recipeIcon(name: string): HTMLImageElement {
     ? itemIcon(recipe.outputs[0].item)
     : image(`recipe/${name}`, name);
 }
-export const qualityIcon = (quality?: string): Child =>
-  quality && quality !== "normal" ? h("img", { class: "quality", src: `/icons/quality/${quality}.png`, alt: "" }) : null;
+export function qualityIcon(quality?: string): Child {
+  if (!quality || quality === "normal") return null;
+  const label = (db().qualities[quality]?.title ?? quality).slice(0, 1).toUpperCase();
+  const img = h("img", { class: "quality", src: `/icons/quality/${quality}.png`, alt: "" });
+  img.addEventListener("error", () => img.replaceWith(h("span", { class: `quality none ${quality}` }, label)), { once: true });
+  return img;
+}
 
 export function slot(icon: Child, { count = 1, quality, label }: { count?: number; quality?: string; label?: string } = {}): HTMLElement {
   return h("span", { class: "slot", title: label }, icon, qualityIcon(quality), count > 1 ? h("span", { class: "badge" }, count) : null);

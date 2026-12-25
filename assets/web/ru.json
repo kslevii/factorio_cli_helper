@@ -161,7 +161,6 @@
   "Pump: {fluid}": "Насос: {fluid}",
   "Quality": "Качество",
   "Read": "Прочитать",
-  "Reading recipes from the game, this takes a few seconds...": "Читаю рецепты из игры, это займёт несколько секунд...",
   "Reading...": "Читаю...",
   "Recipe": "Рецепт",
   "recipe \"{query}\" does not make \"{item}\". Available: {list}": "\"{item}\" не делают рецептом \"{query}\". Есть: {list}",

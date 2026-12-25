@@ -17,7 +17,7 @@ pub struct Db {
     pub beacons: BTreeMap<String, Beacon>,
     pub belts: BTreeMap<String, Belt>,
     pub qualities: BTreeMap<String, Quality>,
-    // No serde default on purpose: a cache without this field must be re-created from the game.
+    // No serde default on purpose: an old cache must be rejected, not loaded without titles.
     pub translations: BTreeMap<Lang, Titles>,
 }
 

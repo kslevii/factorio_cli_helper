@@ -1,3 +1,4 @@
+use fac::cache;
 use fac::config::{self, Config};
 use fac::data::{Beacon, Belt, Db, Effect, Energy, Ingredient, Item, Machine, Module, Product, Quality, Recipe, RecipeKind};
 use fac::tui::{App, Focus};
@@ -445,8 +446,6 @@ fn space_age_can_be_turned_off() {
     press(&mut app, KeyCode::Char('s'));
     assert!(screen(&mut app, 80, 24).contains("Stack height on a belt"));
     press(&mut app, KeyCode::Enter);
-    assert!(screen(&mut app, 80, 24).contains("Reading recipes from the game"));
-    assert!(app.load_pending() && !app.load_pending());
     assert!(!Config::load().unwrap().space_age);
     let text = screen(&mut app, 80, 24);
     assert!(text.contains("Recipes without Space Age") && !text.contains("Stack height on a belt"), "{text}");
@@ -460,7 +459,23 @@ fn space_age_can_be_turned_off() {
 
     press(&mut app, KeyCode::Char('s'));
     press(&mut app, KeyCode::Enter);
-    assert!(app.load_pending());
     assert!(Config::load().unwrap().space_age);
     assert!(screen(&mut app, 80, 24).contains("Stack height on a belt"));
+}
+
+#[test]
+fn recipes_are_built_in() {
+    let home = Home::new();
+    let data = home.dir.join("data.json");
+    assert!(!data.exists() && !cache::is_unreadable(true));
+    assert!(cache::load(true).recipes.contains_key("casting-iron"));
+    assert!(!cache::load(false).recipes.contains_key("casting-iron"));
+
+    std::fs::write(&data, r#"{"game_version": "2.0.0"}"#).unwrap();
+    assert!(cache::is_unreadable(true));
+    assert!(cache::load(true).recipes.contains_key("casting-iron"));
+
+    std::fs::write(&data, serde_json::to_string(&db()).unwrap()).unwrap();
+    assert!(!cache::is_unreadable(true));
+    assert_eq!(cache::load(true).recipes.len(), db().recipes.len());
 }

@@ -53,9 +53,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Read the recipes from the game again (after an update or a change of mods)
+    /// Read recipes and icons from the installed game: for mods, another game version and the full set of icons
     Sync,
-    /// Open the workshops in the browser with icons from the game
+    /// Open the workshops in the browser
     Web {
         #[arg(short, long, default_value_t = 8067)]
         port: u16,
@@ -106,8 +106,8 @@ fn run(cli: Cli) -> Result<()> {
     let mut config = Config::load()?;
     match &cli.command {
         Some(Command::Sync) => {
-            let db = sync(&config)?;
-            cache::forget(!config.space_age);
+            eprintln!("Reading recipes from the game...");
+            let db = cache::export(&config)?;
             println!(
                 "Factorio {}: {} recipes, {} machines, {} modules",
                 db.game_version,
@@ -115,25 +115,18 @@ fn run(cli: Cli) -> Result<()> {
                 db.machines.len(),
                 db.modules.len()
             );
-            if web::icons_dir().exists() {
-                sync_icons(&config)?;
-            }
+            eprintln!("Exporting icons from the game, takes about a minute...");
+            game::dump_icons(&game::find_install(&config)?, &web::icons_dir())?;
         }
         Some(Command::Web { port, no_open }) => {
-            let db = load_db(&config)?;
-            if !web::icons_dir().exists()
-                && let Err(e) = sync_icons(&config)
-            {
-                eprintln!("No icons: {e:#}");
-            }
-            web::run(db, config, *port, !no_open)?;
+            web::run(load_db(&config), config, *port, !no_open)?;
         }
         Some(Command::List) => {
             let all = workshop::load_all()?;
             if all.is_empty() {
                 println!("No workshops yet. Run fac and press n.");
             }
-            let db = load_db(&config)?;
+            let db = load_db(&config);
             for w in all {
                 let goals: Vec<String> =
                     w.goals.iter().map(|g| format!("{} {}", db.title(&g.item), g.amount.label())).collect();
@@ -141,7 +134,7 @@ fn run(cli: Cli) -> Result<()> {
             }
         }
         Some(Command::Show { name }) => {
-            let db = load_db(&config)?;
+            let db = load_db(&config);
             let all = workshop::load_all()?;
             let query = name.to_lowercase();
             let found = all
@@ -156,11 +149,10 @@ fn run(cli: Cli) -> Result<()> {
             print!("{}", toml::to_string_pretty(&config)?);
         }
         Some(Command::Set { key, value }) => {
-            // These settings must work even when the game data cannot be read.
-            let db = if ["space_age", "factorio"].contains(&key.as_str()) { Db::default() } else { load_db(&config)? };
             let before = config.space_age;
-            config.set(&db, key, value)?;
-            if config.space_age != before && !load_db(&config)?.space_age && config.space_age {
+            config.set(&cache::load(before), key, value)?;
+            let db = load_db(&config);
+            if config.space_age && !before && !db.space_age {
                 println!("Space Age is not enabled in the game, recipes stay without it.");
             }
             config.save()?;
@@ -176,7 +168,7 @@ fn run(cli: Cli) -> Result<()> {
                 return Ok(());
             }
             let (title, path) = pick_save(&saves, name.as_deref())?;
-            let db = load_db(&Config { space_age: true, ..config.clone() })?;
+            let db = load_db(&Config { space_age: true, ..config.clone() });
             eprintln!("Reading a copy of the save \"{title}\"...");
             let stats = save::scan(&install, &path)?;
             if *json {
@@ -196,7 +188,7 @@ fn run(cli: Cli) -> Result<()> {
             {
                 bail!("no item given, for example: fac iron plate 15/s");
             }
-            let db = load_db(&config)?;
+            let db = load_db(&config);
             tui::run(db, config)?;
         }
         None => quick(&cli, &config)?,
@@ -205,7 +197,7 @@ fn run(cli: Cli) -> Result<()> {
 }
 
 fn quick(cli: &Cli, config: &Config) -> Result<()> {
-    let db = load_db(config)?;
+    let db = load_db(config);
     let (words, amount) = match cli.query.split_last() {
         Some((last, rest)) if last.starts_with(|c: char| c.is_ascii_digit()) && !rest.is_empty() => {
             (rest, Some(last.parse::<Amount>()?))
@@ -292,21 +284,13 @@ fn pick_save(saves: &[save::SaveFile], query: Option<&str>) -> Result<(String, P
         .with_context(|| format!("no save \"{query}\". List them: fac save --list"))
 }
 
-fn sync(config: &Config) -> Result<Db> {
-    eprintln!("Reading recipes from the game...");
-    cache::export(config)
-}
-
-fn sync_icons(config: &Config) -> Result<()> {
-    let install = game::find_install(config)?;
-    eprintln!("Exporting icons from the game, takes about a minute and is needed once...");
-    game::dump_icons(&install, &web::icons_dir())
-}
-
-fn load_db(config: &Config) -> Result<Db> {
-    let db = cache::read(config).map_or_else(|| sync(config), Ok)?;
+fn load_db(config: &Config) -> Db {
+    if cache::is_unreadable(config.space_age) {
+        eprintln!("The recipes read from the game were saved by another version of fac, using the built-in ones. Read them again: fac sync");
+    }
+    let db = cache::load(config.space_age);
     for p in config.problems(&db) {
         eprintln!("Settings: {p}");
     }
-    Ok(db)
+    db
 }

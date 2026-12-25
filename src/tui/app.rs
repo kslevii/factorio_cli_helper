@@ -49,7 +49,6 @@ pub struct App {
     pub(super) line: TableState,
     pub(super) import: TableState,
     pub(super) setting: TableState,
-    pending_space_age: Option<bool>,
     quit: bool,
 }
 
@@ -73,7 +72,6 @@ impl App {
             line: TableState::default(),
             import: TableState::default(),
             setting: TableState::default(),
-            pending_space_age: None,
             quit: false,
             db,
         };
@@ -122,27 +120,20 @@ impl App {
         }
     }
 
-    pub fn load_pending(&mut self) -> bool {
-        let Some(space_age) = self.pending_space_age.take() else { return false };
-        match cache::load(&Config { space_age, ..self.config.clone() }) {
-            Ok(db) => {
-                let missing = space_age && !db.space_age;
-                self.craftable = craftable(&db);
-                self.db = db;
-                let saved = self.edit_config(|c| c.space_age = space_age);
-                let problems = self.config.problems(&self.db);
-                if missing {
-                    self.error("Space Age is not enabled in the game, recipes stay without it");
-                } else if !problems.is_empty() {
-                    self.error(format!("Settings: {}", problems.join("; ")));
-                } else {
-                    self.info(if space_age { "Recipes with Space Age" } else { "Recipes without Space Age" });
-                }
-                self.check(saved);
-            }
-            Err(e) => self.error(format!("{e:#}")),
+    fn switch_space_age(&mut self) {
+        let space_age = !self.config.space_age;
+        self.db = cache::load(space_age);
+        self.craftable = craftable(&self.db);
+        let saved = self.edit_config(|c| c.space_age = space_age);
+        let problems = self.config.problems(&self.db);
+        if space_age && !self.db.space_age {
+            self.error("Space Age is not enabled in the game, recipes stay without it");
+        } else if !problems.is_empty() {
+            self.error(format!("Settings: {}", problems.join("; ")));
+        } else {
+            self.info(if space_age { "Recipes with Space Age" } else { "Recipes without Space Age" });
         }
-        true
+        self.check(saved);
     }
 
     fn show_with_quality(&mut self, mut picker: Picker) {
@@ -1120,10 +1111,7 @@ impl App {
         let has = |m: &crate::data::Machine, c: &str| m.categories.iter().any(|x| x == c);
         let c = &self.config;
         let (rows, now) = match setting {
-            Setting::SpaceAge => {
-                self.pending_space_age = Some(!c.space_age);
-                return self.info("Reading recipes from the game...");
-            }
+            Setting::SpaceAge => return self.switch_space_age(),
             Setting::Furnace => (self.machine_rows(|m| has(m, "smelting")), c.furnace.clone()),
             Setting::Assembler => (self.machine_rows(|m| has(m, "crafting")), c.assembler.clone()),
             Setting::Drill => (
