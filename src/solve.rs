@@ -75,6 +75,7 @@ impl Active<'_> {
 pub fn solve(db: &Db, config: &Config, workshop: &Workshop) -> Plan {
     let mut plan = Plan::default();
     let mut active = Vec::new();
+    let default_fuel = Config::default().fuel;
     for (index, line) in workshop.lines.iter().enumerate() {
         let recipe = db.recipes.get(&line.recipe);
         let setup = recipe.and_then(|_| line.resolve(db, config));
@@ -89,7 +90,7 @@ pub fn solve(db: &Db, config: &Config, workshop: &Workshop) -> Plan {
                 let bonus = config.research_productivity(&line.recipe, recipe);
                 rates = calc::rates(db, recipe, setup, bonus);
                 if rates.crafts_per_sec > 0.0 {
-                    let fuel = fuel_per_craft(db, [workshop.fuel.as_ref(), Some(&config.fuel)], &setup.machine, &rates);
+                    let fuel = fuel_per_craft(db, [workshop.fuel.as_ref(), Some(&config.fuel), Some(&default_fuel)], &setup.machine, &rates);
                     active.push(Active { index, recipe, rates, flow: flow_per_craft(recipe, &rates), fuel });
                 } else {
                     let machine = db.title(&setup.machine);
@@ -404,7 +405,7 @@ fn dual_simplex(mut cost: Vec<Cost>, rows: Vec<Vec<f64>>, need: Vec<f64>) -> Vec
     x
 }
 
-fn fuel_per_craft<'a>(db: &'a Db, chosen: [Option<&String>; 2], machine: &str, rates: &Rates) -> Option<Fuel<'a>> {
+fn fuel_per_craft<'a>(db: &'a Db, chosen: [Option<&String>; 3], machine: &str, rates: &Rates) -> Option<Fuel<'a>> {
     let Energy::Burner { categories, effectivity } = &db.machines.get(machine)?.energy else { return None };
     let fits = |item: &Item| item.fuel_value > 0.0 && item.fuel_categories.iter().any(|c| categories.contains(c));
     let chosen = chosen.into_iter().flatten().filter_map(|f| db.items.get_key_value(f)).find(|(_, item)| fits(item));

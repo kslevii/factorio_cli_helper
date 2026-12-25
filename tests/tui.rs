@@ -2,7 +2,7 @@ use fac::cache;
 use fac::config::{self, Config, Unit};
 use fac::data::{Beacon, Belt, Db, Effect, Energy, Ingredient, Item, Machine, Module, Product, Quality, Recipe, RecipeKind};
 use fac::tui::{App, Focus};
-use fac::workshop::{self, Amount, Workshop};
+use fac::workshop::{self, Amount, Goal, Workshop};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -365,6 +365,123 @@ fn goals_rename_and_delete_workshop() {
     assert!(screen(&mut app, 80, 24).contains("No workshops yet"));
 }
 
+fn clear(app: &mut App) {
+    app.on_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+}
+
+fn names() -> Vec<String> {
+    workshop::load_all().unwrap().into_iter().map(|w| w.name).collect()
+}
+
+#[test]
+fn name_of_dots_is_not_lost() {
+    let _home = Home::new();
+    let mut app = plates();
+    press(&mut app, KeyCode::BackTab);
+    press(&mut app, KeyCode::BackTab);
+    press(&mut app, KeyCode::Char('r'));
+    clear(&mut app);
+    enter(&mut app, "...");
+    assert_eq!(names(), ["..."], "{:?}", app.status());
+    workshop::save(&Workshop { name: "..hidden".into(), ..Default::default() }).unwrap();
+    assert_eq!(names(), ["...", "..hidden"]);
+    assert_eq!(workshop::unique_name(&workshop::load_all().unwrap(), "."), ". 2");
+}
+
+#[test]
+fn settings_changed_outside_are_kept() {
+    let home = Home::new();
+    let mut app = App::new(Db { space_age: true, ..db() }, Config::load().unwrap()).unwrap();
+    press(&mut app, KeyCode::Char('s'));
+    assert!(screen(&mut app, 80, 24).contains("Stack height on a belt"));
+    let mut outside = Config::load().unwrap();
+    outside.belt = "fast-transport-belt".into();
+    outside.space_age = false;
+    outside.save().unwrap();
+
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Enter);
+    enter(&mut app, "stone");
+    let saved = Config::load().unwrap();
+    assert_eq!((saved.furnace.as_str(), saved.belt.as_str(), saved.space_age), ("stone-furnace", "fast-transport-belt", false));
+    assert_eq!(app.config().belt, "fast-transport-belt");
+    assert!(!screen(&mut app, 80, 24).contains("Stack height on a belt"));
+
+    std::fs::write(home.dir.join("config.toml"), "belt = ").unwrap();
+    press(&mut app, KeyCode::Enter);
+    enter(&mut app, "steel");
+    assert!(app.status().unwrap().starts_with("the settings were not saved: error in "), "{:?}", app.status());
+    assert_eq!(app.config().furnace, "stone-furnace");
+    assert_eq!(std::fs::read_to_string(home.dir.join("config.toml")).unwrap(), "belt = ");
+}
+
+#[test]
+fn workshops_changed_outside_are_kept() {
+    let _home = Home::new();
+    let mut app = app();
+    let outside = |name: &str, goals: &[&str]| {
+        let goals = goals.iter().map(|item| Goal { item: item.to_string(), amount: Amount::PerSecond(1.0) }).collect();
+        workshop::save(&Workshop { name: name.into(), goals, ..Default::default() }).unwrap();
+    };
+    outside("Iron plate", &["iron-plate"]);
+    press(&mut app, KeyCode::Char('n'));
+    enter(&mut app, "iron plat");
+    enter(&mut app, "15/s");
+    assert_eq!(names(), ["Iron plate", "Iron plate 2"]);
+    assert_eq!(app.workshops(), workshop::load_all().unwrap());
+    assert!(screen(&mut app, 80, 24).contains("24"));
+
+    outside("Iron plate", &["coal"]);
+    press(&mut app, KeyCode::Char('g'));
+    enter(&mut app, "gear wheel");
+    enter(&mut app, "2/s");
+    assert_eq!(app.workshops(), workshop::load_all().unwrap());
+    assert_eq!(app.workshops()[0].goals[0].item, "coal");
+    assert_eq!(app.workshops()[1].goals.len(), 2);
+
+    press(&mut app, KeyCode::BackTab);
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Enter);
+    clear(&mut app);
+    typing(&mut app, "7/s");
+    outside("Iron plate 2", &["iron-gear-wheel"]);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.status(), Some("the workshop was changed outside, repeat the change"));
+    assert_eq!(app.workshops(), workshop::load_all().unwrap());
+    assert_eq!(app.workshops()[1].goals[0].amount, Amount::PerSecond(1.0));
+    press(&mut app, KeyCode::Enter);
+    clear(&mut app);
+    enter(&mut app, "7/s");
+    assert_eq!(workshop::load_all().unwrap()[1].goals[0].amount, Amount::PerSecond(7.0), "{:?}", app.status());
+
+    workshop::delete("Iron plate 2").unwrap();
+    press(&mut app, KeyCode::Char('d'));
+    assert_eq!(app.status(), Some("the workshop was deleted or renamed outside"));
+    assert_eq!(names(), ["Iron plate"]);
+    assert_eq!(app.workshops().len(), 1);
+}
+
+#[test]
+fn failed_save_changes_nothing() {
+    let home = Home::new();
+    let mut app = plates();
+    let workshops = home.dir.join("workshops");
+    let blocked = workshops.join("iron plate.tmp");
+    std::fs::create_dir(&blocked).unwrap();
+    press(&mut app, KeyCode::Char('c'));
+    assert!(app.status().unwrap().starts_with("the workshop was not saved: cannot write "), "{:?}", app.status());
+    assert_eq!(app.workshops()[0].lines.len(), 1);
+    std::fs::remove_dir(&blocked).unwrap();
+    press(&mut app, KeyCode::Char('c'));
+    assert!(app.workshops()[0].lines.len() > 1, "{:?}", app.status());
+
+    std::fs::create_dir(home.dir.join("config.tmp")).unwrap();
+    press(&mut app, KeyCode::Char('s'));
+    press(&mut app, KeyCode::Enter);
+    assert!(app.status().unwrap().starts_with("the settings were not saved: cannot write "), "{:?}", app.status());
+    assert!(app.config().space_age);
+}
+
 #[test]
 fn settings_change_plans_and_are_saved() {
     let _home = Home::new();
@@ -466,7 +583,6 @@ fn space_age_can_be_turned_off() {
 #[test]
 fn workshops_keep_their_order_and_icon() {
     let _home = Home::new();
-    let names = || workshop::load_all().unwrap().into_iter().map(|w| w.name).collect::<Vec<_>>();
     for name in ["Coal", "Gears", "Plates"] {
         workshop::save(&Workshop { name: name.into(), icon: Some("coal".into()), ..Default::default() }).unwrap();
     }

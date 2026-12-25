@@ -159,6 +159,7 @@ export interface State {
   problems: string[];
   belt_rate: number;
   default_amount: { item: string; fluid: string };
+  own_recipes: Record<string, string>;
   workshops: Entry[];
 }
 

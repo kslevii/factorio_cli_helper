@@ -235,7 +235,8 @@ pub(crate) fn file_name(name: &str) -> String {
         .chars()
         .map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '_' } else { c })
         .collect();
-    format!("{}.toml", safe.trim_start_matches('.'))
+    let safe = safe.trim_start_matches('.');
+    format!("{}.toml", if safe.is_empty() { "_" } else { safe })
 }
 
 pub fn load_all() -> Result<Vec<Workshop>> {

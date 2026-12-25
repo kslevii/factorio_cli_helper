@@ -283,6 +283,10 @@ impl Page {
         &self.dbs[&i18n::current()]
     }
 
+    fn own_recipes(&self) -> BTreeMap<&String, String> {
+        self.config.recipes.keys().filter_map(|item| Some((item, self.config.recipe_for(self.db(), item)?))).collect()
+    }
+
     fn state(&self) -> Result<Value> {
         let workshops: Vec<Value> = workshop::load_all()?.iter().map(|w| self.solved(w)).collect();
         Ok(json!({
@@ -290,6 +294,7 @@ impl Page {
             "problems": self.config.problems(self.db()),
             "belt_rate": self.config.belt_rate(self.db()),
             "default_amount": {"item": self.config.default_amount(false), "fluid": self.config.default_amount(true)},
+            "own_recipes": self.own_recipes(),
             "workshops": workshops,
         }))
     }
@@ -409,6 +414,17 @@ mod tests {
             assert!(icon(&dir, bad).is_none(), "{bad}");
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn own_recipe_is_replaced_without_the_expansion() {
+        let mut config = Config::default();
+        config.recipes.insert("iron-plate".into(), "casting-iron".into());
+        for (space_age, recipe) in [(true, "casting-iron"), (false, "iron-plate")] {
+            let config = Config { space_age, ..config.clone() };
+            let page = Page { dbs: localized(&cache::built_in(space_age)), config };
+            assert_eq!(json!(page.own_recipes()), json!({"iron-plate": recipe}));
+        }
     }
 
     #[test]

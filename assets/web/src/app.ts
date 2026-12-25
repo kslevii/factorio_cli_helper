@@ -32,6 +32,7 @@ function joinAmount(n: number, unit: string): string {
 }
 
 const defaultAmount = (item: string): string => state.default_amount[db().items[item].fluid ? "fluid" : "item"];
+const usualRecipe = (item: string): string => state.own_recipes[item] ?? data.recipes_for[item][0];
 
 const current = (name = page.name): Entry | undefined => state.workshops.find((e) => e.workshop.name === name);
 function entry(name = page.name): Entry {
@@ -52,22 +53,33 @@ function sortShops(): void {
   state.workshops.sort((a, b) => order(a) - order(b) || a.workshop.name.localeCompare(b.workshop.name, lang));
 }
 
+let saving: Promise<unknown> = Promise.resolve();
+// One click can save twice: the field it leaves and the button itself. The second change must start from the first one.
+function save<T>(action: () => Promise<T>): Promise<T | undefined> {
+  const result = saving.then(() => attempt(action));
+  saving = result;
+  return result;
+}
+
 function edit(change: (workshop: Workshop) => void, name = page.name): Promise<Entry | undefined> {
-  return attempt(async () => {
-    const old = entry(name);
+  const target = entry(name);
+  return save(async () => {
+    const old = entry(target.workshop.name);
+    const old_name = old.workshop.name;
     const workshop = structuredClone(old.workshop);
     change(workshop);
-    const saved = await api<Entry>("/api/workshop", { old_name: old.workshop.name, workshop });
-    state.workshops[state.workshops.indexOf(old)] = saved;
+    const saved = await api<Entry>("/api/workshop", { old_name, workshop });
+    // The same object, because buttons drawn before a rename find the workshop through it.
+    Object.assign(old, saved);
     sortShops();
-    if (page.kind === "shop" && page.name === name) go("shop", saved.workshop.name);
+    if (page.kind === "shop" && page.name === old_name) go("shop", saved.workshop.name);
     else render();
     return saved;
   });
 }
 
 function setConfig(key: string, value: string | number): Promise<true | undefined> {
-  return attempt(async () => {
+  return save(async () => {
     setState(await api<State>("/api/config", { key, value: String(value) }));
     render();
     return true as const;
@@ -78,7 +90,7 @@ const dialog = byId("dialog") as HTMLDialogElement;
 function setSpaceAge(on: boolean): void {
   switchingGame = true;
   render();
-  attempt(async () => {
+  save(async () => {
     await api<State>("/api/config", { key: "space_age", value: on ? "on" : "off" });
     await load(lang);
   }).then(() => { switchingGame = false; render(); });
@@ -169,7 +181,7 @@ function reorderShops(names: string[]): void {
   const before = state.workshops;
   state.workshops = names.flatMap((name) => current(name) ?? []);
   render();
-  attempt(async () => {
+  save(async () => {
     setState(await api<State>("/api/order", names));
     return true;
   }).then((saved) => {
@@ -180,7 +192,7 @@ function reorderShops(names: string[]): void {
 
 function dragShops(list: HTMLElement): void {
   let moved = false;
-  const names = () => [...list.children].map((row) => (row as HTMLElement).dataset.name ?? "");
+  const shown = new Map([...list.children].map((row, i) => [row, state.workshops[i]]));
   // The icon is a picture, the browser would start dragging it on its own.
   list.addEventListener("dragstart", (e) => e.preventDefault());
   list.addEventListener("click", (e) => { if (moved) e.stopPropagation(); }, true);
@@ -188,19 +200,19 @@ function dragShops(list: HTMLElement): void {
     const row = (down.target as Element).closest("li");
     if (!row || down.button) return;
     moved = false;
-    const before = names();
+    const before = [...list.children];
     const grab = down.clientY - row.getBoundingClientRect().top;
     const stop = new AbortController();
-    const finish = (save: boolean) => {
+    const finish = (keep: boolean) => {
       stop.abort();
       if (!moved) return;
-      const after = names();
-      if (save && after.some((name, i) => name !== before[i])) reorderShops(after);
+      const after = [...list.children];
+      if (keep && after.some((other, i) => other !== before[i])) reorderShops(after.flatMap((other) => shown.get(other)?.workshop.name ?? []));
       else render();
     };
     const move = (e: PointerEvent) => {
-      // A finished edit redraws the list, and the release of the button can be missed outside the window.
-      if (!list.isConnected || !e.buttons) return finish(false);
+      // The release of the button can be missed outside the window.
+      if (!e.buttons) return finish(false);
       if (!moved && Math.abs(e.clientY - down.clientY) < 5) return;
       moved = true;
       row.classList.add("dragged");
@@ -220,9 +232,8 @@ function dragShops(list: HTMLElement): void {
 
 function newShop(): void {
   pickItem(tr("What to produce"), (item) => attempt(async () => {
-    const recipe = state.config.recipes[item] || data.recipes_for[item][0];
     const saved = await api<Entry>("/api/workshop", {
-      workshop: { name: title(item), goals: [{ item, amount: defaultAmount(item) }], lines: [{ recipe }] },
+      workshop: { name: title(item), goals: [{ item, amount: defaultAmount(item) }], lines: [{ recipe: usualRecipe(item) }] },
     });
     state.workshops.push(saved);
     sortShops();
@@ -237,9 +248,8 @@ function addGoal(): void {
     await edit((w) => {
       if (w.goals.some((g) => g.item === item)) throw new Error(tr("This goal already exists"));
       w.goals.push({ item, amount: defaultAmount(item) });
-      const recipe = state.config.recipes[item] || data.recipes_for[item][0];
       const made = w.lines.some((l) => db().recipes[l.recipe]?.outputs.some((o) => o.item === item));
-      if (!made) w.lines.push({ recipe });
+      if (!made) w.lines.push({ recipe: usualRecipe(item) });
     });
   });
 }
@@ -462,7 +472,8 @@ function flowTable(heading: string, flows: Flow[], action?: (flow: Flow) => Chil
 }
 
 function shopView(): Child[] {
-  const { workshop, plan } = entry();
+  const open = entry();
+  const { workshop, plan } = open;
   const expand = (item?: string) => attempt(async () => {
     const next = await api<Entry>("/api/expand", { workshop, item });
     await edit((w) => { w.lines = next.workshop.lines; });
@@ -488,7 +499,7 @@ function shopView(): Child[] {
     h("div", { class: "head" }, rename,
       h("button", { class: "btn", type: "button", onclick: addGoal }, tr("Add a goal")),
       plan.imports.some((f) => data.recipes_for[f.item]?.length) && h("button", { class: "btn", type: "button", onclick: () => expand() }, tr("Whole chain to raw materials")),
-      h("button", { class: "btn danger", type: "button", onclick: () => removeShop(workshop.name) }, tr("Delete workshop"))),
+      h("button", { class: "btn danger", type: "button", onclick: () => removeShop(open) }, tr("Delete workshop"))),
     h("div", { class: "goals" }, workshop.goals.map((g, i) => goalView(g, i, workshop.goals.length === 1))),
     plan.warnings.length ? h("div", { class: "notes" }, plan.warnings.map((w) => h("p", { class: "warn" }, w))) : null,
     tabs(),
@@ -600,11 +611,13 @@ function totalView(): Child[] {
   ];
 }
 
-function removeShop(name: string): void {
-  openDialog(tr("Delete workshop \"{name}\"?", { name }), h("p", {}, tr("This cannot be undone.")), [
+async function removeShop(shop: Entry): Promise<void> {
+  // The name may still be on its way to the disk.
+  await saving;
+  openDialog(tr("Delete workshop \"{name}\"?", { name: shop.workshop.name }), h("p", {}, tr("This cannot be undone.")), [
     h("button", { class: "btn", type: "button", onclick: closeDialog }, tr("Keep")),
-    h("button", { class: "btn main", type: "button", onclick: () => attempt(async () => {
-      setState(await api<State>("/api/delete", name));
+    h("button", { class: "btn main", type: "button", onclick: () => save(async () => {
+      setState(await api<State>("/api/delete", shop.workshop.name));
       closeDialog();
       go("shop", state.workshops[0]?.workshop.name);
     }) }, tr("Delete")),
@@ -757,9 +770,9 @@ function side(): void {
   const place = (icon: Child, label: string, active: boolean, onclick: () => void) =>
     h("button", { class: "place", type: "button", "aria-current": active ? "page" : null, onclick }, icon, h("span", { title: label }, label));
   const pencil = () => svg("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" }, svg("path", { d: "M2.5 13.5l.8-3.3 7.9-7.9 2.5 2.5-7.9 7.9zM9.4 4.1l2.5 2.5" }));
-  const shops = h("ul", { class: "shops" }, state.workshops.map(({ workshop: w }) => h("li", { "data-name": w.name },
-    place(slot(shopIcon(w)), w.name, page.kind === "shop" && page.name === w.name, () => go("shop", w.name)),
-    h("button", { class: "change", type: "button", title: tr("Change the name and icon"), "aria-label": tr("Change the name and icon"), onclick: () => changeShop(w.name) }, pencil()))));
+  const shops = h("ul", { class: "shops" }, state.workshops.map((shop) => h("li", {},
+    place(slot(shopIcon(shop.workshop)), shop.workshop.name, page.kind === "shop" && page.name === shop.workshop.name, () => go("shop", shop.workshop.name)),
+    h("button", { class: "change", type: "button", title: tr("Change the name and icon"), "aria-label": tr("Change the name and icon"), onclick: () => changeShop(shop.workshop.name) }, pencil()))));
   dragShops(shops);
   byId("side").setAttribute("aria-label", tr("Workshops"));
   byId("side").replaceChildren(
@@ -774,7 +787,24 @@ function side(): void {
   );
 }
 
+let pressed = false;
+let postponed = false;
+// Leaving a field saves it, and a button that is replaced between press and release gets no click.
+window.addEventListener("pointerdown", (e) => { pressed = !e.button; }, true);
+const released = (): void => {
+  if (!pressed) return;
+  pressed = false;
+  setTimeout(() => { if (postponed) render(); });
+};
+window.addEventListener("pointerup", released, true);
+window.addEventListener("pointercancel", released, true);
+// The release can be missed outside the window and in the native menu of a list.
+window.addEventListener("pointermove", (e) => { if (!e.buttons) released(); }, true);
+window.addEventListener("change", (e) => { if (e.target instanceof HTMLSelectElement) released(); }, true);
+
 function render(): void {
+  postponed = pressed;
+  if (postponed) return;
   if (page.kind === "shop" && !current()) page.name = state.workshops[0]?.workshop.name || null;
   side();
   const views = { settings: settingsView, save: saveView, total: totalView };

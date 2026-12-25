@@ -52,6 +52,18 @@ pub struct App {
     quit: bool,
 }
 
+// Dialogs remember goals and recipes by their place in the list, so after this error they must close.
+#[derive(Debug)]
+struct Outdated(&'static str);
+
+impl std::fmt::Display for Outdated {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Outdated {}
+
 impl App {
     pub fn new(db: Db, config: Config) -> Result<App> {
         let shops = workshop::load_all().context("cannot read the workshops")?;
@@ -122,9 +134,9 @@ impl App {
 
     fn switch_space_age(&mut self) {
         let space_age = !self.config.space_age;
-        self.db = cache::load(space_age);
-        self.craftable = craftable(&self.db);
-        let saved = self.edit_config(|c| c.space_age = space_age);
+        if let Err(e) = self.edit_config(|c| c.space_age = space_age) {
+            return self.error(format!("{e:#}"));
+        }
         let problems = self.config.problems(&self.db);
         if space_age && !self.db.space_age {
             self.error("Space Age is not enabled in the game, recipes stay without it");
@@ -133,7 +145,6 @@ impl App {
         } else {
             self.info(if space_age { "Recipes with Space Age" } else { "Recipes without Space Age" });
         }
-        self.check(saved);
     }
 
     fn show_with_quality(&mut self, mut picker: Picker) {
@@ -157,13 +168,45 @@ impl App {
         }
     }
 
-    fn edit<T>(&mut self, change: impl FnOnce(&Db, &Config, &mut Workshop) -> T) -> Result<T> {
-        let i = self.shop.selected().context("create a workshop first: n")?;
-        let shop = self.shops.get_mut(i).context("no workshop selected")?;
-        let out = change(&self.db, &self.config, shop);
-        let saved = workshop::save(shop);
+    fn use_config(&mut self, config: Config) {
+        if config.space_age != self.config.space_age {
+            self.db = cache::load(config.space_age);
+            self.craftable = craftable(&self.db);
+        }
+        self.config = config;
+    }
+
+    fn read_again(&mut self) -> Result<()> {
+        let config = Config::load()?;
+        let shops = workshop::load_all()?;
+        self.use_config(config);
+        let shown = self.current().cloned();
+        self.shops = shops;
+        if let Some(shown) = shown {
+            let same = self.shops.iter().position(|w| *w == shown);
+            self.shop.select(same.or_else(|| self.shops.iter().position(|w| w.name == shown.name)));
+        }
         self.replan();
-        saved.context("the workshop was not saved")?;
+        Ok(())
+    }
+
+    fn fresh_shop(&mut self) -> Result<Workshop> {
+        let shown = self.current().context("create a workshop first: n")?.clone();
+        self.read_again().context("the workshop was not saved")?;
+        match self.current() {
+            Some(now) if *now == shown => Ok(shown),
+            Some(now) if now.name == shown.name => bail!(Outdated("the workshop was changed outside, repeat the change")),
+            _ => bail!(Outdated("the workshop was deleted or renamed outside")),
+        }
+    }
+
+    fn edit<T>(&mut self, change: impl FnOnce(&Db, &Config, &mut Workshop) -> T) -> Result<T> {
+        let mut shop = self.fresh_shop()?;
+        let i = self.shop.selected().context("no workshop selected")?;
+        let out = change(&self.db, &self.config, &mut shop);
+        workshop::save(&shop).context("the workshop was not saved")?;
+        self.shops[i] = shop;
+        self.replan();
         Ok(out)
     }
 
@@ -172,10 +215,13 @@ impl App {
     }
 
     fn edit_config(&mut self, change: impl FnOnce(&mut Config)) -> Result<()> {
-        change(&mut self.config);
-        let saved = self.config.save();
+        self.read_again().context("the settings were not saved")?;
+        let mut config = self.config.clone();
+        change(&mut config);
+        config.save().context("the settings were not saved")?;
+        self.use_config(config);
         self.replan();
-        saved.context("the settings were not saved")
+        Ok(())
     }
 
     pub fn on_key(&mut self, key: KeyEvent) {
@@ -647,7 +693,9 @@ impl App {
                     let text = prompt.input.text.trim().to_string();
                     if let Err(e) = self.submit(&prompt.purpose, &text) {
                         self.error(format!("{e:#}"));
-                        self.modal = Some(Modal::Prompt(prompt));
+                        if !e.is::<Outdated>() {
+                            self.modal = Some(Modal::Prompt(prompt));
+                        }
                     }
                 }
                 _ => {
@@ -688,7 +736,9 @@ impl App {
                 let result = self.picked(&picker.purpose, row.choice, &quality);
                 if let Err(e) = result {
                     self.error(format!("{e:#}"));
-                    self.modal = Some(Modal::Pick(picker));
+                    if !e.is::<Outdated>() {
+                        self.modal = Some(Modal::Pick(picker));
+                    }
                 }
             }
             KeyCode::Left | KeyCode::Right if picker.quality.is_some() => {
@@ -878,6 +928,7 @@ impl App {
         match purpose {
             PromptFor::NewShop { item } => {
                 let amount = parse_amount(text)?;
+                self.read_again().context("the workshop was not saved")?;
                 let mut shop = Workshop::single(&self.db, &self.config, item, amount)?;
                 shop.name = workshop::unique_name(&self.shops, &shop.name);
                 workshop::save(&shop).context("the workshop was not saved")?;
@@ -968,7 +1019,7 @@ impl App {
         if name.is_empty() {
             bail!("the name cannot be empty");
         }
-        let old = self.current().context("no workshop selected")?.clone();
+        let old = self.fresh_shop()?;
         let others: Vec<Workshop> =
             self.shops.iter().filter(|w| w.name != old.name).cloned().collect();
         if workshop::unique_name(&others, name) != name {

@@ -55,7 +55,10 @@ fn energy_and_fuel() {
     assert!(plan.fuel.is_empty());
 
     let config = Config { fuel: "nutrients".into(), ..Default::default() };
-    let plan = solve(&db(), &config, &shop(&[("iron-plate", Amount::PerSecond(15.0))], vec![plain("iron-plate", "stone-furnace")]));
+    let mut db = db();
+    let egg = db.items["coal"].clone();
+    db.items.insert("biter-egg".into(), egg);
+    let plan = solve(&db, &config, &shop(&[("iron-plate", Amount::PerSecond(15.0))], vec![plain("iron-plate", "stone-furnace")]));
     assert!(rate(&plan.fuel, "coal") > 0.0, "{:?}", plan.fuel);
 }
 
