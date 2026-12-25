@@ -1,6 +1,6 @@
 import {
   api, attempt, byId, data, db, decimal, flatten, h, image, itemIcon, lang, languages, load, locale, machineIcon, num, parseNumber, percent,
-  percentInput, perSecond, qualityIcon, recipeIcon, setState, setTotal, share, slot, smog, state, title, toast, total, tr, watts,
+  percentInput, perSecond, qualityIcon, recipeIcon, setState, setTotal, share, slot, smog, state, svg, title, toast, total, tr, watts,
 } from "./core.js";
 import type { Child, Lang } from "./core.js";
 import { flowView } from "./graph.js";
@@ -33,9 +33,9 @@ function joinAmount(n: number, unit: string): string {
 
 const defaultAmount = (item: string): string => state.default_amount[db().items[item].fluid ? "fluid" : "item"];
 
-const current = (): Entry | undefined => state.workshops.find((e) => e.workshop.name === page.name);
-function entry(): Entry {
-  const found = current();
+const current = (name = page.name): Entry | undefined => state.workshops.find((e) => e.workshop.name === name);
+function entry(name = page.name): Entry {
+  const found = current(name);
   if (!found) throw new Error(tr("No workshops yet"));
   return found;
 }
@@ -48,18 +48,20 @@ function go(kind: PageKind, name?: string | null): void {
 }
 
 function sortShops(): void {
-  state.workshops.sort((a, b) => a.workshop.name.localeCompare(b.workshop.name, lang));
+  const order = (e: Entry): number => e.workshop.order ?? Number.MAX_SAFE_INTEGER;
+  state.workshops.sort((a, b) => order(a) - order(b) || a.workshop.name.localeCompare(b.workshop.name, lang));
 }
 
-function edit(change: (workshop: Workshop) => void): Promise<Entry | undefined> {
+function edit(change: (workshop: Workshop) => void, name = page.name): Promise<Entry | undefined> {
   return attempt(async () => {
-    const old = entry();
+    const old = entry(name);
     const workshop = structuredClone(old.workshop);
     change(workshop);
     const saved = await api<Entry>("/api/workshop", { old_name: old.workshop.name, workshop });
     state.workshops[state.workshops.indexOf(old)] = saved;
     sortShops();
-    go("shop", saved.workshop.name);
+    if (page.kind === "shop" && page.name === name) go("shop", saved.workshop.name);
+    else render();
     return saved;
   });
 }
@@ -100,10 +102,10 @@ dialog.addEventListener("click", (e) => {
 
 const plain = (text: string): string => text.toLowerCase().replaceAll("ё", "е").replace(/пластин\S*/g, "плит");
 
-function pickItem(heading: string, choose: (item: string) => unknown): void {
+function itemPicker(choose: (item: string) => unknown, autofocus = false): Child {
   const items = Object.keys(db().items).filter((i) => data.recipes_for[i]?.length);
   const list = h("div", { class: "grid" });
-  const input = h("input", { class: "search", type: "search", autofocus: true, placeholder: tr("Item name"), "aria-label": tr("Item search") });
+  const input = h("input", { class: "search", type: "search", autofocus, placeholder: tr("Item name"), "aria-label": tr("Item search") });
   let found: string[] = [];
   const update = () => {
     const words = plain(input.value).split(/\s+/).filter(Boolean);
@@ -126,7 +128,94 @@ function pickItem(heading: string, choose: (item: string) => unknown): void {
     if (e.key === "Enter" && input.value && found[0]) choose(found[0]);
   });
   update();
-  openDialog(heading, [input, list]);
+  return [input, list];
+}
+const pickItem = (heading: string, choose: (item: string) => unknown): void => openDialog(heading, itemPicker(choose, true));
+
+function shopIcon(workshop: Workshop): Child {
+  const item = workshop.icon ?? workshop.goals[0]?.item;
+  return item ? itemIcon(item) : null;
+}
+
+function changeShop(name: string): void {
+  const { workshop } = entry(name);
+  let icon: string | undefined;
+  const preview = h("div", {});
+  const show = (item?: string) => {
+    icon = item;
+    preview.replaceChildren(slot(shopIcon({ ...workshop, icon })));
+  };
+  const apply = () => {
+    closeDialog();
+    edit((w) => {
+      w.name = input.value.trim() || w.name;
+      w.icon = icon;
+    }, name);
+  };
+  const input = h("input", { value: name, autofocus: true, maxlength: 80, "aria-label": tr("Workshop name") });
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") apply(); });
+  show(workshop.icon);
+  openDialog(tr("Workshop"), [
+    h("div", { class: "naming" }, preview, input),
+    h("p", { class: "sub" }, tr("Icon")),
+    itemPicker(show),
+  ], [
+    h("button", { class: "quiet", type: "button", onclick: () => show() }, tr("Icon of the goal")),
+    h("button", { class: "btn main", type: "button", onclick: apply }, tr("Done")),
+  ]);
+}
+
+function reorderShops(names: string[]): void {
+  const before = state.workshops;
+  state.workshops = names.flatMap((name) => current(name) ?? []);
+  render();
+  attempt(async () => {
+    setState(await api<State>("/api/order", names));
+    return true;
+  }).then((saved) => {
+    if (!saved) state.workshops = before;
+    render();
+  });
+}
+
+function dragShops(list: HTMLElement): void {
+  let moved = false;
+  const names = () => [...list.children].map((row) => (row as HTMLElement).dataset.name ?? "");
+  // The icon is a picture, the browser would start dragging it on its own.
+  list.addEventListener("dragstart", (e) => e.preventDefault());
+  list.addEventListener("click", (e) => { if (moved) e.stopPropagation(); }, true);
+  list.addEventListener("pointerdown", (down) => {
+    const row = (down.target as Element).closest("li");
+    if (!row || down.button) return;
+    moved = false;
+    const before = names();
+    const grab = down.clientY - row.getBoundingClientRect().top;
+    const stop = new AbortController();
+    const finish = (save: boolean) => {
+      stop.abort();
+      if (!moved) return;
+      const after = names();
+      if (save && after.some((name, i) => name !== before[i])) reorderShops(after);
+      else render();
+    };
+    const move = (e: PointerEvent) => {
+      // A finished edit redraws the list, and the release of the button can be missed outside the window.
+      if (!list.isConnected || !e.buttons) return finish(false);
+      if (!moved && Math.abs(e.clientY - down.clientY) < 5) return;
+      moved = true;
+      row.classList.add("dragged");
+      const next = [...list.children].find((other) => {
+        const { top, height } = other.getBoundingClientRect();
+        return other !== row && e.clientY < top + height / 2;
+      }) ?? null;
+      if (row.nextElementSibling !== next) list.insertBefore(row, next);
+      row.style.transform = "";
+      row.style.transform = `translateY(${e.clientY - grab - row.getBoundingClientRect().top}px)`;
+    };
+    window.addEventListener("pointermove", move, { signal: stop.signal });
+    window.addEventListener("pointerup", () => finish(true), { signal: stop.signal });
+    window.addEventListener("pointercancel", () => finish(false), { signal: stop.signal });
+  });
 }
 
 function newShop(): void {
@@ -483,7 +572,7 @@ function totalView(): Child[] {
       h("td", { class: "num" }, num(f.build)), h("td", { class: "num" }, num(f.rate)), h("td", { class: "num" }, num(f.rate / state.belt_rate)),
       bar(heat(f), allHeat, watts(heat(f))),
       h("td", {}, h("div", { class: "row small shares" }, f.shops.map((s) => h("button", { class: "part", type: "button", title: `${perSecond(s.rate)}`, onclick: () => go("shop", s.shop.name) },
-        s.shop.goals[0] ? itemIcon(s.shop.goals[0].item) : null, h("span", { class: "quiet" }, s.shop.name), share(s.rate / f.rate)))))))))));
+        shopIcon(s.shop), h("span", { class: "quiet" }, s.shop.name), share(s.rate / f.rate)))))))))));
   if (mode !== "table") loadTotal();
 
   return [
@@ -497,7 +586,7 @@ function totalView(): Child[] {
       mode !== "table" ? (total ? flowView(total, mode === "sankey") : h("p", { class: "sub" }, tr("Calculating the combined diagram..."))) : [
       h("section", { class: "panel" }, h("h2", {}, tr("By workshop")), h("div", { class: "scroll" }, h("table", {}, head(tr("Workshop")),
         h("tbody", {}, shops.slice().sort((a, b) => b.plan.electricity - a.plan.electricity).map(({ workshop: w, plan }) => h("tr", {},
-          h("td", {}, h("button", { class: "pair small", type: "button", onclick: () => go("shop", w.name) }, slot(w.goals[0] ? itemIcon(w.goals[0].item) : null), h("span", { class: "quiet" }, w.name))),
+          h("td", {}, h("button", { class: "pair small", type: "button", onclick: () => go("shop", w.name) }, slot(shopIcon(w)), h("span", { class: "quiet" }, w.name))),
           h("td", { class: "num" }, num(built(plan))),
           bar(plan.electricity, electricity, watts(plan.electricity)), bar(plan.pollution, pollution, smog(plan.pollution)),
           h("td", { class: "nowrap" }, fuelList(plan.fuel)))))))),
@@ -666,16 +755,20 @@ function surfaceView(s: Surface): HTMLElement {
 
 function side(): void {
   const place = (icon: Child, label: string, active: boolean, onclick: () => void) =>
-    h("li", {}, h("button", { class: "place", type: "button", "aria-current": active ? "page" : null, onclick }, icon, h("span", { title: label }, label)));
+    h("button", { class: "place", type: "button", "aria-current": active ? "page" : null, onclick }, icon, h("span", { title: label }, label));
+  const pencil = () => svg("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" }, svg("path", { d: "M2.5 13.5l.8-3.3 7.9-7.9 2.5 2.5-7.9 7.9zM9.4 4.1l2.5 2.5" }));
+  const shops = h("ul", { class: "shops" }, state.workshops.map(({ workshop: w }) => h("li", { "data-name": w.name },
+    place(slot(shopIcon(w)), w.name, page.kind === "shop" && page.name === w.name, () => go("shop", w.name)),
+    h("button", { class: "change", type: "button", title: tr("Change the name and icon"), "aria-label": tr("Change the name and icon"), onclick: () => changeShop(w.name) }, pencil()))));
+  dragShops(shops);
   byId("side").setAttribute("aria-label", tr("Workshops"));
   byId("side").replaceChildren(
     h("button", { class: "btn main", type: "button", onclick: newShop }, tr("New workshop")),
-    h("ul", {}, state.workshops.map(({ workshop: w }) =>
-      place(slot(w.goals[0] ? itemIcon(w.goals[0].item) : null), w.name, page.kind === "shop" && page.name === w.name, () => go("shop", w.name)))),
+    shops,
     h("ul", { class: "foot small" },
-      place(slot(machineIcon("substation")), tr("All workshops"), page.kind === "total", () => go("total")),
-      place(slot(machineIcon("radar")), tr("Save file"), page.kind === "save", () => go("save")),
-      place(slot(machineIcon("assembling-machine-2")), tr("Settings"), page.kind === "settings", () => go("settings"))),
+      h("li", {}, place(slot(machineIcon("substation")), tr("All workshops"), page.kind === "total", () => go("total"))),
+      h("li", {}, place(slot(machineIcon("radar")), tr("Save file"), page.kind === "save", () => go("save"))),
+      h("li", {}, place(slot(machineIcon("assembling-machine-2")), tr("Settings"), page.kind === "settings", () => go("settings")))),
     h("div", { class: "tabs languages", role: "group", "aria-label": tr("Language") }, languages.map(({ code, name }) =>
       h("button", { type: "button", lang: code, disabled: scan.busy, "aria-pressed": String(code === lang), onclick: () => setLanguage(code) }, name))),
   );

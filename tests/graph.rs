@@ -176,7 +176,7 @@ fn same_machines_merge_and_fuels_stay_apart() {
     let plates = |machine: &str, fuel: Option<&str>| {
         let goals = vec![Goal { item: "iron-plate".into(), amount: Amount::PerSecond(15.0) }];
         let lines = vec![plain("iron-plate", machine)];
-        solve(&db, &Config::default(), &Workshop { name: "test".into(), fuel: fuel.map(String::from), goals, lines })
+        solve(&db, &Config::default(), &Workshop { name: "test".into(), fuel: fuel.map(String::from), goals, lines, ..Default::default() })
     };
     let shops = [plates("steel-furnace", None), plates("steel-furnace", Some("wood")), plates("stone-furnace", Some("nutrients"))];
     let coal = 24.0 * 90e3 / 4e6;

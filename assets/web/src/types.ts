@@ -82,6 +82,8 @@ export interface Line {
 
 export interface Workshop {
   name: string;
+  icon?: string;
+  order?: number;
   fuel?: string;
   goals: Goal[];
   lines: Line[];

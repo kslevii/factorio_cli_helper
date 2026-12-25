@@ -59,8 +59,17 @@ button.slot:hover, button:hover > .slot { background: #6a4a1c; }
 
 #side { background: var(--frame); display: flex; flex-direction: column; gap: 4px; padding: 12px 8px; height: 100vh; position: sticky; top: 0; overflow-y: auto; }
 #side .btn { margin: 0 4px 8px; text-align: center; }
+#side li { position: relative; }
 #side .place { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 4px; border-radius: 2px; }
-#side .place:hover { background: var(--raised); }
+#side li:hover .place:not([aria-current]), #side .dragged .place:not([aria-current]) { background: var(--raised); }
+#side .change { display: none; position: absolute; right: 4px; top: 50%; transform: translateY(-50%); padding: 6px; color: var(--muted); }
+#side .change:hover { color: var(--text); }
+#side .change svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }
+#side .shops li:hover .change, #side .shops li:focus-within .change { display: block; }
+#side .shops li:hover .place, #side .shops li:focus-within .place { padding-right: 36px; }
+#side .shops { user-select: none; }
+#side .dragged { z-index: 1; box-shadow: 0 4px 14px #000a; }
+#side .dragged button { cursor: grabbing; }
 #side .place[aria-current] { background: #5a4322; }
 #side .place span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #side .languages { align-self: center; margin: 8px 0 0; }
@@ -157,6 +166,7 @@ dialog .body { padding: 0 14px 14px; overflow-y: auto; display: grid; gap: 14px;
 dialog footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 12px 14px; border-top: 1px solid var(--line); }
 dialog footer .quiet { margin-right: auto; }
 .search { width: 100%; }
+.naming { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: center; padding: 2px 0; background: var(--frame); }
 .grid { display: flex; flex-wrap: wrap; gap: 4px; }
 .pick { display: flex; align-items: center; gap: 10px; width: 100%; padding: 4px; border-radius: 2px; }
 .pick:hover, .pick[aria-pressed=true] { background: var(--raised); }

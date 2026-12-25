@@ -91,12 +91,12 @@ fn flows_match_factoriolab() {
     let machines = lab["machines"].as_object().unwrap();
     let workshop = Workshop {
         name: "lab".into(),
-        fuel: None,
         goals: goals.iter().map(|(i, n)| Goal { item: i.clone(), amount: Amount::PerSecond(n.as_f64().unwrap()) }).collect(),
         lines: machines
             .iter()
             .map(|(r, m)| Line { recipe: r.clone(), machine: m[0].as_str().map(String::from), ..Default::default() })
             .collect(),
+        ..Default::default()
     };
     let plan = solve(&db, &config, &workshop);
     assert!(plan.warnings.is_empty() && plan.imports.is_empty() && plan.surplus.is_empty(), "{plan:?}");

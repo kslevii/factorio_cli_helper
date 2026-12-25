@@ -956,7 +956,7 @@ impl App {
     }
 
     fn sort_and_select(&mut self, name: &str) {
-        self.shops.sort_by_key(|w| w.name.to_lowercase());
+        workshop::sort(&mut self.shops);
         self.shop.select(self.shops.iter().position(|w| w.name == name));
         self.goal = TableState::default();
         self.line = TableState::default();

@@ -2,7 +2,7 @@ use fac::cache;
 use fac::config::{self, Config, Unit};
 use fac::data::{Beacon, Belt, Db, Effect, Energy, Ingredient, Item, Machine, Module, Product, Quality, Recipe, RecipeKind};
 use fac::tui::{App, Focus};
-use fac::workshop::{self, Amount};
+use fac::workshop::{self, Amount, Workshop};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -461,6 +461,32 @@ fn space_age_can_be_turned_off() {
     press(&mut app, KeyCode::Enter);
     assert!(Config::load().unwrap().space_age);
     assert!(screen(&mut app, 80, 24).contains("Stack height on a belt"));
+}
+
+#[test]
+fn workshops_keep_their_order_and_icon() {
+    let _home = Home::new();
+    let names = || workshop::load_all().unwrap().into_iter().map(|w| w.name).collect::<Vec<_>>();
+    for name in ["Coal", "Gears", "Plates"] {
+        workshop::save(&Workshop { name: name.into(), icon: Some("coal".into()), ..Default::default() }).unwrap();
+    }
+    assert_eq!(names(), ["Coal", "Gears", "Plates"]);
+    workshop::reorder(&["Plates".into(), "Coal".into()]).unwrap();
+    assert_eq!(names(), ["Plates", "Coal", "Gears"]);
+
+    let mut app = app();
+    press(&mut app, KeyCode::Char('r'));
+    app.on_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    enter(&mut app, "Smelting");
+    press(&mut app, KeyCode::Char('n'));
+    enter(&mut app, "gear wheel");
+    enter(&mut app, "900/m");
+    let shown: Vec<&str> = app.workshops().iter().map(|w| w.name.as_str()).collect();
+    assert_eq!(shown, ["Smelting", "Coal", "Gears", "Iron gear wheel"]);
+    assert_eq!(names(), shown);
+    let saved = workshop::load_all().unwrap();
+    assert_eq!(saved[0].icon.as_deref(), Some("coal"));
+    assert_eq!(saved[3].goals[0].amount, Amount::PerMinute(900.0));
 }
 
 #[test]

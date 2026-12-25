@@ -12,6 +12,8 @@ Opens the workshops in the browser.
 
 A workshop has three views: "Table", "Diagram" (who gives how much to whom and what share of the item it is) and "Sankey" (the same, the width of a band equals the flow). The "All workshops" page adds up electricity, pollution, fuel and machines of all workshops. It has the same three views: in the combined diagram the output of some workshops covers the imports of others, and "left over" is what nobody took.
 
+Workshops in the side panel are moved by dragging. The pencil next to a workshop changes its name and icon, until then the icon is the one of the first goal.
+
 The fuel of a workshop is changed by clicking it in the "Energy and pollution" panel. Until one is chosen, `fac set fuel` applies.
 
 The page speaks English and Russian, item and machine titles included. The first visit follows the browser language, the switch is at the bottom of the side panel.

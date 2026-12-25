@@ -12,6 +12,10 @@ use std::str::FromStr;
 pub struct Workshop {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fuel: Option<String>,
     #[serde(default)]
     pub goals: Vec<Goal>,
@@ -147,9 +151,9 @@ impl Workshop {
             .ok_or_else(|| anyhow!(tr!("nothing makes \"{item}\"", item = db.title(item))))?;
         Ok(Workshop {
             name: db.title(item),
-            fuel: None,
             goals: vec![Goal { item: item.into(), amount }],
             lines: vec![Line::new(&recipe)],
+            ..Default::default()
         })
     }
 
@@ -251,8 +255,24 @@ pub fn load_all() -> Result<Vec<Workshop>> {
             out.push(workshop);
         }
     }
-    out.sort_by_key(|w| w.name.to_lowercase());
+    sort(&mut out);
     Ok(out)
+}
+
+pub fn sort(workshops: &mut [Workshop]) {
+    workshops.sort_by_key(|w| (w.order.unwrap_or(usize::MAX), w.name.to_lowercase()));
+}
+
+pub fn reorder(names: &[String]) -> Result<()> {
+    let mut all = load_all()?;
+    all.sort_by_key(|w| names.iter().position(|name| *name == w.name).unwrap_or(names.len()));
+    for (i, workshop) in all.iter_mut().enumerate() {
+        if workshop.order != Some(i) {
+            workshop.order = Some(i);
+            save(workshop)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn save(workshop: &Workshop) -> Result<()> {

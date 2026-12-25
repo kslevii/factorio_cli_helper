@@ -219,6 +219,11 @@ impl App {
                 }
                 page.solved(&workshop)
             }
+            (Method::Post, "/api/order") => {
+                let names: Vec<String> = parse(body)?;
+                workshop::reorder(&names)?;
+                page.state()?
+            }
             (Method::Post, "/api/delete") => {
                 let name: String = parse(body)?;
                 workshop::delete(&name)?;
