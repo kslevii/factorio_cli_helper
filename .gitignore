@@ -2,3 +2,6 @@
 /assets/web/node_modules
 /CLAUDE.md
 .DS_Store
+/openspec
+/.agents
+/.claude
