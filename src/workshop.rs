@@ -29,6 +29,7 @@ pub struct Goal {
 #[serde(try_from = "String", into = "String")]
 pub enum Amount {
     PerSecond(f64),
+    PerMinute(f64),
     Belts(f64),
     Machines(f64),
 }
@@ -59,7 +60,7 @@ impl FromStr for Amount {
         let unit: String = text[end..].chars().filter(|c| !c.is_whitespace()).collect();
         Ok(match unit.as_str() {
             "" | "/s" | "/с" | "/сек" | "/sec" => Amount::PerSecond(n),
-            "/m" | "/м" | "/мин" | "/min" => Amount::PerSecond(n / 60.0),
+            "/m" | "/м" | "/мин" | "/min" => Amount::PerMinute(n),
             "/h" | "/ч" | "/час" => Amount::PerSecond(n / 3600.0),
             "b" | "belt" | "belts" => Amount::Belts(n),
             "x" | "х" => Amount::Machines(n),
@@ -87,6 +88,7 @@ impl fmt::Display for Amount {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Amount::PerSecond(n) => write!(f, "{n}/s"),
+            Amount::PerMinute(n) => write!(f, "{n}/m"),
             Amount::Belts(n) => write!(f, "{n}b"),
             Amount::Machines(n) => write!(f, "{n}x"),
         }
@@ -98,6 +100,7 @@ impl Amount {
         let count = |n: f64, unit: &str| format!("{} {unit}{}", crate::report::num(n), if n == 1.0 { "" } else { "s" });
         match self {
             Amount::PerSecond(n) => format!("{}/s", crate::report::num(*n)),
+            Amount::PerMinute(n) => format!("{}/min", crate::report::num(*n)),
             Amount::Belts(n) => count(*n, "belt"),
             Amount::Machines(n) => count(*n, "machine"),
         }

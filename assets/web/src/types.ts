@@ -138,6 +138,7 @@ export interface Entry {
 
 export interface Config {
   space_age: boolean;
+  unit: "second" | "minute" | "belt" | "machine";
   furnace: string;
   assembler: string;
   drill: string;
@@ -155,6 +156,7 @@ export interface State {
   config: Config;
   problems: string[];
   belt_rate: number;
+  default_amount: { item: string; fluid: string };
   workshops: Entry[];
 }
 

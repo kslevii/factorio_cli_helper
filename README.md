@@ -52,7 +52,7 @@ fac sync                              # read recipes and icons from the installe
 
 Items are found by prototype name and by their English or Russian title in the game.
 
-Amount: `15/s`, `900/m`, `1b` (belt), `10x` (machines).
+Amount: `15/s`, `900/m`, `1b` (belt), `10x` (machines). Without an amount it is `1/s`, `fac set unit` changes the unit.
 
 Modules: `p3` fills all slots, `2p3,2s3` splits them, `p3@legendary` sets the quality. Letters: s speed, p productivity, e efficiency, q quality.
 
@@ -66,6 +66,7 @@ Beacons: `8s3` is eight beacons full of speed module 3. `4s3,4s2` is two sets. `
 fac set furnace electric-furnace      # default furnace
 fac set assembler assembling-machine-3
 fac set belt fast-transport-belt
+fac set unit belt                     # new goals in belts: second, minute, belt or machine
 fac set modules p3                    # in all machines
 fac set modules.electric-furnace 2p2  # only in this one
 fac set beacons 8s3

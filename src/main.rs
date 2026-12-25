@@ -18,7 +18,7 @@ struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
 
-    /// Item and amount: 15/s, 900/m, 1b (belt), 10x (machines). Without an amount: one belt
+    /// Item and amount: 15/s, 900/m, 1b (belt), 10x (machines). Without an amount: 1/s, or one of the unit from the settings
     #[arg(value_name = "ITEM AMOUNT")]
     query: Vec<String>,
 
@@ -205,7 +205,7 @@ fn quick(cli: &Cli, config: &Config) -> Result<()> {
         _ => (&cli.query[..], None),
     };
     let item = find_one(&db, Kind::Item, &words.join(" "))?;
-    let amount = amount.unwrap_or(if db.items[&item].fluid { Amount::PerSecond(100.0) } else { Amount::Belts(1.0) });
+    let amount = amount.unwrap_or(config.default_amount(db.items[&item].fluid));
 
     let mut w = Workshop::single(&db, config, &item, amount)?;
     let line = &mut w.lines[0];

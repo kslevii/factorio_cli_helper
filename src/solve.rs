@@ -221,6 +221,7 @@ fn goal_rates(
         }
         let rate = match goal.amount {
             Amount::PerSecond(x) => x,
+            Amount::PerMinute(x) => x / 60.0,
             Amount::Belts(n) => n * config.belt_rate(db),
             Amount::Machines(n) => maker.map_or(0.0, |a| n * a.rates.crafts_per_sec * a.net(&goal.item)),
         };

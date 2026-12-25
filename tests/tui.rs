@@ -1,5 +1,5 @@
 use fac::cache;
-use fac::config::{self, Config};
+use fac::config::{self, Config, Unit};
 use fac::data::{Beacon, Belt, Db, Effect, Energy, Ingredient, Item, Machine, Module, Product, Quality, Recipe, RecipeKind};
 use fac::tui::{App, Focus};
 use fac::workshop::{self, Amount};
@@ -461,6 +461,24 @@ fn space_age_can_be_turned_off() {
     press(&mut app, KeyCode::Enter);
     assert!(Config::load().unwrap().space_age);
     assert!(screen(&mut app, 80, 24).contains("Stack height on a belt"));
+}
+
+#[test]
+fn unit_of_a_new_goal() {
+    let mut config = Config::default();
+    assert_eq!(config.default_amount(false), Amount::PerSecond(1.0));
+    for (text, unit, item, fluid) in [
+        ("minute", Unit::Minute, "60/m", "6000/m"),
+        ("belt", Unit::Belt, "1b", "100/s"),
+        ("machine", Unit::Machine, "1x", "1x"),
+        ("", Unit::Second, "1/s", "100/s"),
+    ] {
+        config.set(&db(), "unit", text).unwrap();
+        assert_eq!(config.unit, unit);
+        assert_eq!([config.default_amount(false), config.default_amount(true)].map(|a| a.to_string()), [item, fluid]);
+        assert_eq!(item.parse::<Amount>().unwrap(), config.default_amount(false));
+    }
+    assert!(config.set(&db(), "unit", "hour").is_err());
 }
 
 #[test]

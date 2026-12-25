@@ -25,11 +25,13 @@ const scan: { saves: SaveFile[] | null; loading: boolean; busy: boolean; name: s
 const units = () => ({ s: tr("per second"), m: tr("per minute"), b: tr("belts"), x: tr("machines") });
 function splitAmount(text: string): { n: number; unit: string } {
   const [, n, unit] = text.match(/^([\d.]+)(.*)$/) ?? ["", "", ""];
-  return { n: Number(n), unit: unit === "b" || unit === "x" ? unit : "s" };
+  return { n: Number(n), unit: unit === "/m" ? "m" : unit === "b" || unit === "x" ? unit : "s" };
 }
 function joinAmount(n: number, unit: string): string {
   return n + (unit === "s" ? "/s" : unit === "m" ? "/m" : unit);
 }
+
+const defaultAmount = (item: string): string => state.default_amount[db().items[item].fluid ? "fluid" : "item"];
 
 const current = (): Entry | undefined => state.workshops.find((e) => e.workshop.name === page.name);
 function entry(): Entry {
@@ -129,10 +131,9 @@ function pickItem(heading: string, choose: (item: string) => unknown): void {
 
 function newShop(): void {
   pickItem(tr("What to produce"), (item) => attempt(async () => {
-    const amount = db().items[item].fluid ? "100/s" : "1b";
     const recipe = state.config.recipes[item] || data.recipes_for[item][0];
     const saved = await api<Entry>("/api/workshop", {
-      workshop: { name: title(item), goals: [{ item, amount }], lines: [{ recipe }] },
+      workshop: { name: title(item), goals: [{ item, amount: defaultAmount(item) }], lines: [{ recipe }] },
     });
     state.workshops.push(saved);
     sortShops();
@@ -146,7 +147,7 @@ function addGoal(): void {
     closeDialog();
     await edit((w) => {
       if (w.goals.some((g) => g.item === item)) throw new Error(tr("This goal already exists"));
-      w.goals.push({ item, amount: db().items[item].fluid ? "100/s" : "1b" });
+      w.goals.push({ item, amount: defaultAmount(item) });
       const recipe = state.config.recipes[item] || data.recipes_for[item][0];
       const made = w.lines.some((l) => db().recipes[l.recipe]?.outputs.some((o) => o.item === item));
       if (!made) w.lines.push({ recipe });
@@ -548,6 +549,11 @@ function settingsView(): Child[] {
           ([[true, tr("On")], [false, tr("Off")]] as const).map(([on, label]) =>
             h("button", { type: "button", disabled: switchingGame, "aria-pressed": String(on === c.space_age), onclick: () => on !== c.space_age && setSpaceAge(on) }, label)))),
         h("p", { class: "sub" }, gameNote)),
+      h("section", { class: "panel" }, h("h2", {}, tr("Goals")),
+        h("div", { class: "setting" }, h("span", {}, tr("Unit of a new goal")), h("div", { class: "tabs plain", role: "group", "aria-label": tr("Unit of a new goal") },
+          ([["second", tr("per second")], ["minute", tr("per minute")], ["belt", tr("belts")], ["machine", tr("machines")]] as const).map(([name, label]) =>
+            h("button", { type: "button", "aria-pressed": String(name === c.unit), onclick: () => setConfig("unit", name) }, label)))),
+        h("p", { class: "sub" }, tr("Fluids do not go on belts: with belts chosen, a fluid is set per second."))),
       h("section", { class: "panel" }, h("h2", {}, tr("Default machines")),
         choice(tr("Furnace"), "furnace", machines((x) => x === "smelting"), c.furnace, machineIcon),
         choice(tr("Assembling machine"), "assembler", machines((x) => x === "crafting").filter((n) => n.startsWith("assembling") || n === c.assembler), c.assembler, machineIcon),

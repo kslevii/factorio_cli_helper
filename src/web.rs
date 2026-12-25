@@ -284,6 +284,7 @@ impl Page {
             "config": self.config,
             "problems": self.config.problems(self.db()),
             "belt_rate": self.config.belt_rate(self.db()),
+            "default_amount": {"item": self.config.default_amount(false), "fluid": self.config.default_amount(true)},
             "workshops": workshops,
         }))
     }

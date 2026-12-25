@@ -162,6 +162,8 @@ fn goals_in_belts_and_machines() {
     let furnace = || vec![plain("iron-plate", "stone-furnace")];
     let plan = run(&[("iron-plate", Amount::Belts(2.0))], furnace());
     close(plan.lines[0].machines, 96.0, 1e-9, "2 belts");
+    let plan = run(&[("iron-plate", Amount::PerMinute(900.0))], furnace());
+    close(rate(&plan.outputs, "iron-plate"), 15.0, 1e-9, "900 per minute");
     let plan = run(&[("iron-plate", Amount::Machines(10.0))], furnace());
     close(plan.lines[0].machines, 10.0, 1e-9, "10 machines");
     close(rate(&plan.outputs, "iron-plate"), 3.125, 1e-9, "output of 10 machines");

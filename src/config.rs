@@ -2,6 +2,7 @@ use crate::calc::{self, BeaconSet, ModuleStack, Setup};
 use crate::data::{Db, Kind, Recipe, RecipeKind};
 use crate::i18n::tr;
 use crate::save::Bonuses;
+use crate::workshop::Amount;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -9,10 +10,20 @@ use std::path::PathBuf;
 
 pub const ANY: &str = "*";
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Unit {
+    Second,
+    Minute,
+    Belt,
+    Machine,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub space_age: bool,
+    pub unit: Unit,
     pub furnace: String,
     pub assembler: String,
     pub drill: String,
@@ -31,6 +42,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             space_age: true,
+            unit: Unit::Second,
             furnace: "steel-furnace".into(),
             assembler: "assembling-machine-2".into(),
             drill: "electric-mining-drill".into(),
@@ -83,6 +95,17 @@ impl Config {
     pub fn belt_rate(&self, db: &Db) -> f64 {
         let stack = if db.space_age { self.belt_stack.max(1) } else { 1 };
         db.belts.get(&self.belt).map_or(15.0, |b| b.speed) * stack as f64
+    }
+
+    pub fn default_amount(&self, fluid: bool) -> Amount {
+        match self.unit {
+            Unit::Machine => Amount::Machines(1.0),
+            Unit::Minute if fluid => Amount::PerMinute(6000.0),
+            Unit::Minute => Amount::PerMinute(60.0),
+            _ if fluid => Amount::PerSecond(100.0),
+            Unit::Second => Amount::PerSecond(1.0),
+            Unit::Belt => Amount::Belts(1.0),
+        }
     }
 
     pub fn recipe_for(&self, db: &Db, item: &str) -> Option<String> {
@@ -197,6 +220,15 @@ impl Config {
                     _ => bail!(tr!("on or off is needed")),
                 }
             }
+            ("unit", None) => {
+                self.unit = match value.to_lowercase().as_str() {
+                    "" | "-" | "second" => Unit::Second,
+                    "minute" => Unit::Minute,
+                    "belt" => Unit::Belt,
+                    "machine" => Unit::Machine,
+                    _ => bail!(tr!("second, minute, belt or machine is needed")),
+                }
+            }
             ("furnace", None) if clear => self.furnace = default.furnace,
             ("furnace", None) => self.furnace = machine_with("smelting", tr!("a furnace"))?,
             ("assembler", None) if clear => self.assembler = default.assembler,
@@ -262,7 +294,7 @@ impl Config {
                 }
             }
             _ => bail!(tr!(
-                "no setting \"{key}\". Available: space_age, furnace, assembler, drill, belt, belt_stack, fuel, prefer, factorio, modules[.machine], beacons[.machine], recipe.<item>, bonus.mining, bonus.<recipe>",
+                "no setting \"{key}\". Available: space_age, unit, furnace, assembler, drill, belt, belt_stack, fuel, prefer, factorio, modules[.machine], beacons[.machine], recipe.<item>, bonus.mining, bonus.<recipe>",
                 key = key
             )),
         }
