@@ -16,6 +16,7 @@ type Module = Omit<ModuleStack, "count">;
 let page: { kind: PageKind; name: string | null } = { kind: "shop", name: null };
 const savedMode = localStorage.getItem("mode");
 let mode: Mode = savedMode === "scheme" || savedMode === "sankey" ? savedMode : "table";
+let iconsOnly = localStorage.getItem("icons-only") === "true";
 let totalBusy = false;
 let switchingGame = false;
 const scan: { saves: SaveFile[] | null; loading: boolean; busy: boolean; name: string; result: ScanResult | null } = {
@@ -538,16 +539,22 @@ function shopView(): Child[] {
     h("div", { class: "goals" }, workshop.goals.map((g, i) => goalView(g, i, workshop.goals.length === 1))),
     plan.warnings.length ? h("div", { class: "notes" }, plan.warnings.map((w) => h("p", { class: "warn" }, w))) : null,
     tabs(),
-    mode === "table" ? table() : h("div", { class: "stack" }, flowView(plan, mode === "sankey"), energyPanel(plan)),
+    mode === "table" ? table() : h("div", { class: "stack" }, diagram(plan), energyPanel(plan)),
   ];
 }
 
 function tabs(): HTMLElement {
   const modes: [Mode, string][] = [["table", tr("Table")], ["scheme", tr("Diagram")], ["sankey", tr("Sankey")]];
   const show = (name: Mode) => { mode = name; localStorage.setItem("mode", name); render(); };
-  return h("div", { class: "tabs", role: "group", "aria-label": tr("View") }, modes.map(([name, text]) =>
-    h("button", { type: "button", "aria-pressed": String(name === mode), onclick: () => show(name) }, text)));
+  const hush = () => { iconsOnly = !iconsOnly; localStorage.setItem("icons-only", String(iconsOnly)); render(); };
+  return h("div", { class: "row views" },
+    h("div", { class: "tabs plain", role: "group", "aria-label": tr("View") }, modes.map(([name, text]) =>
+      h("button", { type: "button", "aria-pressed": String(name === mode), onclick: () => show(name) }, text))),
+    mode === "sankey" && h("div", { class: "tabs plain" },
+      h("button", { type: "button", "aria-pressed": String(iconsOnly), onclick: hush }, tr("Icons only"))));
 }
+
+const diagram = (plan: Drawing): Child => flowView(plan, mode === "sankey", mode === "sankey" && iconsOnly);
 
 const powerText = (power: number, beacons: boolean): string => (beacons ? tr("{power}, beacons not included", { power: watts(power) }) : watts(power));
 const hasBeacons = (plan: Plan): boolean => plan.lines.some((l) => l.setup.beacons.length > 0);
@@ -629,7 +636,7 @@ function totalView(): Child[] {
           .map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd", {}, v))),
         fuel.length ? h("div", {}, h("dt", {}, tr("Fuel")), h("dd", {}, fuelList(fuel))) : null)),
       tabs(),
-      mode !== "table" ? (total ? flowView(total, mode === "sankey") : h("p", { class: "sub" }, tr("Calculating the combined diagram..."))) : [
+      mode !== "table" ? (total ? diagram(total) : h("p", { class: "sub" }, tr("Calculating the combined diagram..."))) : [
       h("section", { class: "panel" }, h("h2", {}, tr("By workshop")), h("div", { class: "scroll" }, h("table", {}, head(tr("Workshop")),
         h("tbody", {}, shops.slice().sort((a, b) => b.plan.electricity - a.plan.electricity).map(({ workshop: w, plan }) => h("tr", {},
           h("td", {}, h("button", { class: "pair small", type: "button", onclick: () => go("shop", w.name) }, slot(shopIcon(w)), h("span", { class: "quiet" }, w.name))),

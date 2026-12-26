@@ -117,6 +117,7 @@ td:last-child, th:last-child { padding-right: 0; }
 
 .tabs { display: inline-flex; justify-self: start; gap: 2px; margin-bottom: 12px; padding: 2px; background: var(--slot); border-radius: 3px; }
 .tabs.plain { margin: 0; }
+.views { gap: 8px; margin-bottom: 12px; }
 .tabs button { padding: 5px 14px; border-radius: 2px; color: var(--muted); }
 .tabs button:hover { color: var(--text); }
 .tabs button[aria-pressed=true] { background: var(--raised); color: var(--title); font-weight: 600; }
@@ -147,6 +148,8 @@ td:last-child, th:last-child { padding-right: 0; }
 .sankey .node text.word { font-size: 12px; font-weight: 400; fill: #d0c9bc; }
 .sankey .surplus text.word { fill: var(--surplus); }
 .sankey .missing text.word { fill: var(--missing); }
+.bare .node text { pointer-events: none; }
+.bare .node:not(.on) text:not(.none) { visibility: hidden; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 10px; }
 .legend span:not(.hint)::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; border: 1.5px solid var(--muted); border-radius: 2px; background: var(--raised); }
 .legend span.key-import::before { border-style: dashed; background: none; }
@@ -177,7 +180,7 @@ td:last-child, th:last-child { padding-right: 0; }
 .card .part { width: 2.6em; justify-content: flex-end; }
 .card .close { padding: 0 6px; font-size: 20px; line-height: 1; color: var(--muted); }
 .card .close:hover { color: var(--text); }
-.stack > .tabs { margin-bottom: 0; }
+.stack > .views { margin-bottom: 0; }
 .nowrap { white-space: nowrap; }
 .split .row, .shares { gap: 4px 14px; }
 .part { display: inline-flex; align-items: center; gap: 5px; }

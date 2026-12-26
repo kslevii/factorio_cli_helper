@@ -309,7 +309,7 @@ function ports(plan: Drawing, box: Layout, width: number[], sankey: boolean): { 
   return at;
 }
 
-export function flowView(plan: Drawing, sankey: boolean): Child {
+export function flowView(plan: Drawing, sankey: boolean, bare: boolean): Child {
   const { nodes, links } = plan.graph;
   if (!links.length) return h("p", { class: "empty" }, tr("The diagram appears once the workshop has something to make."));
   const info = describe(plan);
@@ -372,7 +372,7 @@ export function flowView(plan: Drawing, sankey: boolean): Child {
       ]);
   });
 
-  const picture = svg("svg", { class: sankey ? "flow sankey" : "flow", viewBox: `0 0 ${total.w} ${total.h}`, style: `min-width:${Math.round(total.w * 0.72)}px;max-width:${Math.round(total.w * 1.15)}px`, role: "group", "aria-label": tr("Workshop diagram") });
+  const picture = svg("svg", { class: `flow${sankey ? " sankey" : ""}${bare ? " bare" : ""}`, viewBox: `0 0 ${total.w} ${total.h}`, style: `min-width:${Math.round(total.w * 0.72)}px;max-width:${Math.round(total.w * 1.15)}px`, role: "group", "aria-label": tr("Workshop diagram") });
   const canvas = h("div", { class: "canvas" }, picture);
   let pinned: number | null = null;
   let card: HTMLElement | null = null;
@@ -430,7 +430,7 @@ export function flowView(plan: Drawing, sankey: boolean): Child {
       svg("title", {}, n.label),
       svg("rect", { x: left, y: mid - tall / 2, width: w, height: tall, rx: sankey ? 1 : 3, style: `--own:${color(n.item)}` }),
       sankey
-        ? [svg("rect", { class: "hit", x: left, y: mid - 15, width: w + BAR.label, height: 30 }),
+        ? [svg("rect", bare ? { class: "hit", x: left, y: mid - 12, width: w + 30, height: 24 } : { class: "hit", x: left, y: mid - 15, width: w + BAR.label, height: 30 }),
            nodeIcon(n.icon, left + w + 6, mid - 12, 24),
            n.rate && svg("text", { x: left + w + 34, y: mid + 1 }, n.rate),
            svg("text", { class: "word", x: left + w + 34, y: mid + (n.rate ? 13 : 5) }, n.word)]
@@ -444,14 +444,16 @@ export function flowView(plan: Drawing, sankey: boolean): Child {
     iconColor(item).then((c) => { if (c) picture.style.setProperty(`--c-${item}`, c); });
   }
 
+  new ResizeObserver(place).observe(picture);
+  const scroll = h("div", { class: "scroll" }, canvas);
+  if (bare) return h("section", { class: "panel" }, scroll);
   const shown = new Set(info.map((n) => n.kind));
   const kinds = [["line", tr("machine")], ["import", importWord(plan)], ["goal", goalName(plan).toLowerCase()], ["surplus", tr("surplus")], ["missing", tr("missing")]] as const;
   const legend = kinds.filter(([k]) => shown.has(k) && !(sankey && (k === "line" || k === "import")));
-  new ResizeObserver(place).observe(picture);
   return [
     h("section", { class: "panel" },
       summary(plan),
-      h("div", { class: "scroll" }, canvas),
+      scroll,
       h("p", { class: sankey ? "legend bars sub" : "legend sub" }, legend.map(([k, text]) => h("span", { class: "key-" + k }, text)),
         sankey && h("span", { class: "hint" }, tr("other nodes have the color of the item")),
         h("span", { class: "hint" }, sankey ? tr("The width of a band is items per second, fluids are drawn 10 times thinner.") : tr("The percentage is the share of the item that follows the arrow.")),
