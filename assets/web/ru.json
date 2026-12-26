@@ -137,6 +137,7 @@
   "Modules": "Модули",
   "Modules in all machines": "Модули во всех машинах",
   "Modules: {machine}": "Модули: {machine}",
+  "Needed {needed}, made {made}": "Нужно {needed}, делается {made}",
   "New workshop": "Новый цех",
   "No beacons": "Без маяков",
   "no belt \"{query}\"": "не нашёл конвейер \"{query}\"",

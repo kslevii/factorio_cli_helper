@@ -16,6 +16,7 @@ pub struct Link {
     pub item: String,
     pub rate: f64,
     pub share: f64,
+    pub missing: f64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -68,7 +69,7 @@ pub fn graph(plan: &Plan) -> Graph {
         for &(from, given) in &sides.from {
             for &(to, taken) in &sides.to {
                 let share = taken / total;
-                graph.links.push(Link { from, to, item: item.into(), rate: given * share, share });
+                graph.links.push(Link { from, to, item: item.into(), rate: given * share, share, missing: 0.0 });
             }
         }
     }
@@ -92,10 +93,12 @@ pub struct Total {
 
 pub fn total<'a>(shops: impl IntoIterator<Item = (&'a str, &'a Plan)>) -> Total {
     let mut out = Total::default();
-    let mut flows: BTreeMap<(Node, Node, String), f64> = BTreeMap::new();
+    let mut flows: BTreeMap<(Node, Node, String), (f64, f64)> = BTreeMap::new();
     let mut spare: BTreeMap<String, Vec<(Node, f64)>> = BTreeMap::new();
     let mut goals = spare.clone();
     let mut needs = spare.clone();
+    let mut makers = spare.clone();
+    let mut givers = spare.clone();
     for (name, plan) in shops {
         let one = graph(plan);
         let nodes: Vec<Node> = one
@@ -108,19 +111,26 @@ pub fn total<'a>(shops: impl IntoIterator<Item = (&'a str, &'a Plan)>) -> Total 
             .collect();
         for link in one.links {
             let (from, to) = (nodes[link.from].clone(), nodes[link.to].clone());
+            if matches!(from, Node::Line(_)) {
+                makers.entry(link.item.clone()).or_default().push((from.clone(), link.rate));
+                if matches!(to, Node::Goal(_) | Node::Surplus(_)) {
+                    givers.entry(link.item.clone()).or_default().push((from.clone(), link.rate));
+                }
+            }
             match (&from, &to) {
                 (Node::Import(_), _) => needs.entry(link.item).or_default().push((to, link.rate)),
                 (_, Node::Goal(_)) => goals.entry(link.item).or_default().push((from, link.rate)),
                 (_, Node::Surplus(_)) => spare.entry(link.item).or_default().push((from, link.rate)),
-                _ => *flows.entry((from, to, link.item)).or_default() += link.rate,
+                _ => flows.entry((from, to, link.item)).or_default().0 += link.rate,
             }
         }
     }
 
     let sum = |list: &[(Node, f64)]| list.iter().map(|(_, rate)| rate).sum::<f64>();
-    let mut send = |from: &Node, to: &Node, item: &str, rate: f64, scale: f64| {
+    let mut send = |from: &Node, to: &Node, item: &str, rate: f64, missing: f64, scale: f64| {
         if rate > noise(scale) && from != to {
-            *flows.entry((from.clone(), to.clone(), item.into())).or_default() += rate;
+            let flow = flows.entry((from.clone(), to.clone(), item.into())).or_default();
+            *flow = (flow.0 + rate, flow.1 + missing);
         }
     };
     let mut left: BTreeMap<String, f64> = needs.iter().map(|(item, list)| (item.clone(), sum(list))).collect();
@@ -132,30 +142,38 @@ pub fn total<'a>(shops: impl IntoIterator<Item = (&'a str, &'a Plan)>) -> Total 
             *missing -= given;
             for (node, rate) in &from {
                 for (to, need) in needs.get(&item).into_iter().flatten() {
-                    send(node, to, &item, rate / have * given * need / wanted, have);
+                    send(node, to, &item, rate / have * given * need / wanted, 0.0, have);
                 }
-                send(node, &end(item.clone()), &item, rate * (1.0 - given / have), have);
+                send(node, &end(item.clone()), &item, rate * (1.0 - given / have), 0.0, have);
             }
         }
     }
     for (item, list) in &needs {
         let wanted = sum(list);
+        let made = givers.get(item).or(makers.get(item));
         for (to, need) in list {
-            send(&Node::Import(item.clone()), to, item, left[item] * need / wanted, wanted);
+            let lack = left[item] * need / wanted;
+            match made {
+                Some(from) => from.iter().for_each(|(node, rate)| {
+                    let part = lack * rate / sum(from);
+                    send(node, to, item, part, part, wanted);
+                }),
+                None => send(&Node::Import(item.clone()), to, item, lack, 0.0, wanted),
+            }
         }
     }
 
     let mut all: BTreeMap<&str, f64> = BTreeMap::new();
     let mut taken: BTreeMap<(&Node, &str), f64> = BTreeMap::new();
-    for ((_, to, item), rate) in &flows {
+    for ((_, to, item), (rate, _)) in &flows {
         *all.entry(item).or_default() += rate;
         *taken.entry((to, item)).or_default() += rate;
     }
     let mut graph = Graph::default();
-    for ((from, to, item), &rate) in &flows {
+    for ((from, to, item), &(rate, missing)) in &flows {
         let share = taken[&(to, item.as_str())] / all[item.as_str()];
         let (from, to) = (graph.find(from), graph.find(to));
-        graph.links.push(Link { from, to, item: item.clone(), rate, share });
+        graph.links.push(Link { from, to, item: item.clone(), rate, share, missing });
     }
     out.graph = graph;
     out

@@ -222,6 +222,8 @@ function nodeIcon({ path, name }: Icon, x: number, y: number, size: number): SVG
 }
 
 const sumRates = (links: GraphLink[]): number => links.reduce((s, l) => s + l.rate, 0);
+const sumMissing = (links: GraphLink[]): number => links.reduce((s, l) => s + (l.missing ?? 0), 0);
+const sumMade = (links: GraphLink[]): number => sumRates(links) - sumMissing(links);
 
 function describe(plan: Drawing): NodeInfo[] {
   return plan.graph.nodes.map((node, v): NodeInfo => {
@@ -234,7 +236,7 @@ function describe(plan: Drawing): NodeInfo[] {
       const details = [tr("{machine} x{build} (exactly {exact})", { machine: title(line.setup.machine), build: line.build, exact: num(line.machines) })];
       if (line.shops) details.push(tr("Workshops: {list}", { list: line.shops.map(([name, n]) => `${name} ${n}`).join(", ") }));
       return { kind: "line", item: main, icon, machine: { path: `entity/${line.setup.machine}`, name: line.setup.machine }, name: recipe.title,
-        text: num(line.build), rate: single ? perSecond(sumRates(plan.graph.links.filter((l) => l.from === v))) : undefined,
+        text: num(line.build), rate: single ? perSecond(sumMade(plan.graph.links.filter((l) => l.from === v))) : undefined,
         word: tr("machines: {n}", { n: num(line.build) }), label: `${recipe.title}: ${details.join(". ")}`, details };
     }
     const what = { import: importName(plan), goal: goalName(plan), surplus: tr("Surplus"), missing: tr("Missing") }[node.kind];
@@ -260,9 +262,14 @@ function nodeCard(plan: Drawing, info: NodeInfo[], v: number, close: (e: MouseEv
     if (!list.length) return null;
     if (node.kind !== "line") return [h("h3", {}, heading), ends(list, end)];
     const items = [...new Set(list.map((l) => l.item))].map((item) => list.filter((l) => l.item === item)).sort((a, b) => sumRates(b) - sumRates(a));
-    return [h("h3", {}, heading), items.map((same) => [
-      h("div", { class: "pair item" }, itemIcon(same[0].item), h("span", { class: "name" }, title(same[0].item)), h("b", {}, perSecond(sumRates(same)))),
-      ends(same, end)])];
+    return [h("h3", {}, heading), items.map((same) => {
+      const lacks = end === "to" && sumMissing(same) > 0;
+      const all = links.filter((l) => l.item === same[0].item);
+      return [
+        h("div", { class: "pair item" }, itemIcon(same[0].item), h("span", { class: "name" }, title(same[0].item)), h("b", {}, perSecond(lacks ? sumMade(same) : sumRates(same)))),
+        lacks && h("p", { class: "lack" }, tr("Needed {needed}, made {made}", { needed: perSecond(sumRates(all)), made: perSecond(sumMade(all)) })),
+        ends(same, end)];
+    })];
   };
   return h("section", { class: `card of-${node.kind}`, "aria-label": node.name },
     h("header", { class: "pair" }, slot(image(node.icon.path, node.icon.name)),
@@ -276,9 +283,10 @@ function nodeCard(plan: Drawing, info: NodeInfo[], v: number, close: (e: MouseEv
 
 function summary(plan: Drawing): HTMLElement {
   const list = (kind: "missing" | "surplus", name: string, nothing: string) => {
-    const found = plan.graph.nodes.flatMap((n) => (n.kind === kind ? [n] : []));
-    return h("div", { class: `row of-${kind}` }, found.length
-      ? [h("span", { class: "word" }, name), found.sort((a, b) => b.rate - a.rate).map(({ item, rate }) => h("span", { class: "part" }, itemIcon(item), title(item), h("b", {}, perSecond(rate))))]
+    const found = new Map(plan.graph.nodes.flatMap((n) => (n.kind === kind ? [[n.item, n.rate]] : [])));
+    if (kind === "missing") for (const l of plan.graph.links) if (l.missing) found.set(l.item, (found.get(l.item) ?? 0) + l.missing);
+    return h("div", { class: `row of-${kind}` }, found.size
+      ? [h("span", { class: "word" }, name), [...found].sort((a, b) => b[1] - a[1]).map(([item, rate]) => h("span", { class: "part" }, itemIcon(item), title(item), h("b", {}, perSecond(rate))))]
       : h("span", { class: "sub" }, nothing));
   };
   return h("div", { class: "summary" },

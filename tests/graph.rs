@@ -153,8 +153,12 @@ fn shops_feed_each_other() {
     );
 }
 
+fn missing(total: &Total, item: &str) -> f64 {
+    total.graph.links.iter().filter(|l| l.item == item).map(|l| l.missing).sum()
+}
+
 #[test]
-fn shortage_between_shops_stays_imported() {
+fn shortage_between_shops_leads_from_the_makers() {
     let db = db();
     let smelter = shop(&db, &[("iron-plate", 5.0)], vec![plain("iron-plate", "electric-furnace")]);
     let gears = shop(&db, &[("iron-gear-wheel", 4.0)], vec![plain("iron-gear-wheel", "assembling-machine-2")]);
@@ -162,12 +166,60 @@ fn shortage_between_shops_stays_imported() {
     check(
         &total_links(&total),
         &[
-            ("iron-plate -> iron-gear-wheel iron-plate", 5.0, 1.0),
-            ("import:iron-plate -> iron-gear-wheel iron-plate", 3.0, 1.0),
+            ("iron-plate -> iron-gear-wheel iron-plate", 8.0, 1.0),
             ("import:iron-ore -> iron-plate iron-ore", 5.0, 1.0),
             ("iron-gear-wheel -> goal:iron-gear-wheel iron-gear-wheel", 4.0, 1.0),
         ],
     );
+    close(missing(&total, "iron-plate"), 3.0, 1e-6, "missing plates");
+    close(missing(&total, "iron-ore"), 0.0, 1e-9, "nobody mines the ore");
+}
+
+#[test]
+fn shortage_is_split_between_makers_and_consumers() {
+    let db = db();
+    let smelter = |rate: f64, machine: &str| shop(&db, &[("iron-plate", rate)], vec![plain("iron-plate", machine)]);
+    let gears = shop(&db, &[("iron-gear-wheel", 4.0)], vec![plain("iron-gear-wheel", "assembling-machine-2")]);
+    let circuits = shop(&db, &[("electronic-circuit", 2.0)], vec![plain("electronic-circuit", "assembling-machine-2")]);
+    let find = |total: &Total, link: &str| -> Vec<(f64, f64)> {
+        total_links(total).into_iter().filter(|l| l.0 == link).map(|l| (l.1, l.2)).collect()
+    };
+
+    let one = smelter(5.0, "electric-furnace");
+    let hungry = total([("Smelting", &one), ("Gears", &gears), ("Circuits", &circuits)]);
+    let [(to_gears, gear_share)] = find(&hungry, "iron-plate -> iron-gear-wheel iron-plate")[..] else { panic!("{hungry:#?}") };
+    let [(to_circuits, circuit_share)] = find(&hungry, "iron-plate -> electronic-circuit iron-plate")[..] else { panic!("{hungry:#?}") };
+    close(to_gears, 8.0, 1e-6, "gears");
+    close(gear_share, 0.8, 1e-6, "share of the gears");
+    close(to_circuits, 2.0, 1e-6, "circuits");
+    close(circuit_share, 0.2, 1e-6, "share of the circuits");
+    close(missing(&hungry, "iron-plate"), 5.0, 1e-6, "missing plates");
+
+    let (steel, stone) = (smelter(4.0, "steel-furnace"), smelter(2.0, "stone-furnace"));
+    let two = total([("Steel", &steel), ("Stone", &stone), ("Gears", &gears)]);
+    let mut rates: Vec<f64> = find(&two, "iron-plate -> iron-gear-wheel iron-plate").iter().map(|l| l.0).collect();
+    rates.sort_by(f64::total_cmp);
+    close(rates[0], 8.0 / 3.0, 1e-6, "stone furnaces");
+    close(rates[1], 16.0 / 3.0, 1e-6, "steel furnaces");
+    close(missing(&two, "iron-plate"), 2.0, 1e-6, "missing plates");
+}
+
+#[test]
+fn shortage_leads_from_machines_that_work_for_their_own_shop() {
+    let db = db();
+    let own = shop(
+        &db,
+        &[("electronic-circuit", 6.0)],
+        vec![plain("electronic-circuit", "assembling-machine-2"), plain("iron-plate", "electric-furnace")],
+    );
+    let gears = shop(&db, &[("iron-gear-wheel", 4.0)], vec![plain("iron-gear-wheel", "assembling-machine-2")]);
+    let total = total([("Circuits", &own), ("Gears", &gears)]);
+    let got = total_links(&total);
+    let rate = |link: &str| got.iter().find(|l| l.0 == link).map(|l| l.1);
+    close(rate("iron-plate -> iron-gear-wheel iron-plate").unwrap(), 8.0, 1e-6, "gears");
+    close(rate("iron-plate -> electronic-circuit iron-plate").unwrap(), 6.0, 1e-6, "circuits");
+    assert_eq!(rate("import:iron-plate -> iron-gear-wheel iron-plate"), None);
+    close(missing(&total, "iron-plate"), 8.0, 1e-6, "missing plates");
 }
 
 #[test]

@@ -378,7 +378,13 @@ fn graph_json(graph: &Graph, missing: impl Fn(&str) -> bool) -> Value {
         let rate: f64 = graph.links.iter().filter(|l| l.from == i || l.to == i).map(|l| l.rate).sum();
         json!({"kind": kind, "item": item, "rate": rate})
     };
-    let link = |l: &crate::graph::Link| json!({"from": l.from, "to": l.to, "item": l.item, "rate": l.rate, "share": l.share});
+    let link = |l: &crate::graph::Link| {
+        let mut link = json!({"from": l.from, "to": l.to, "item": l.item, "rate": l.rate, "share": l.share});
+        if l.missing > 0.0 {
+            link["missing"] = json!(l.missing);
+        }
+        link
+    };
     json!({
         "nodes": graph.nodes.iter().enumerate().map(node).collect::<Vec<_>>(),
         "links": graph.links.iter().map(link).collect::<Vec<_>>(),
@@ -491,13 +497,21 @@ mod tests {
             let plates = shop("Plates", "iron-plate", "5/s", &["iron-plate"]);
             let ore = shop("Ore", "iron-ore", "2/s", &["mine:iron-ore"]);
 
-            let import = |item: &str, rate: f64| ("import".to_string(), item.to_string(), rate);
+            let import = ("import".to_string(), "iron-plate".to_string(), 8.0);
             let missing = |rate: f64| ("missing".to_string(), "iron-plate".to_string(), rate);
-            assert!(nodes(&page.solved(&gears)["plan"]["graph"]).contains(&import("iron-plate", 8.0)));
+            assert!(nodes(&page.solved(&gears)["plan"]["graph"]).contains(&import));
             assert!(nodes(&page.total(std::slice::from_ref(&gears))["graph"]).contains(&missing(8.0)));
 
-            let all = nodes(&page.total(&[gears, plates, ore])["graph"]);
-            assert!(all.contains(&missing(3.0)) && all.contains(&import("iron-ore", 3.0)), "{all:?}");
+            let all = page.total(&[gears, plates, ore])["graph"].clone();
+            let lacks = |item: &str| -> Vec<(f64, f64)> {
+                let links = all["links"].as_array().unwrap().iter().filter(|l| l["item"] == item);
+                links.map(|l| (l["rate"].as_f64().unwrap(), l["missing"].as_f64().unwrap_or(0.0))).collect()
+            };
+            assert_eq!(lacks("iron-plate"), [(8.0, 3.0)]);
+            assert_eq!(lacks("iron-ore"), [(5.0, 3.0)]);
+            assert!(all["links"].as_array().unwrap().iter().all(|l| l["item"] != "coal" || l.get("missing").is_none()), "{all}");
+            let all = nodes(&all);
+            assert!(all.iter().all(|(_, item, _)| item != "iron-plate" && item != "iron-ore"), "{all:?}");
             assert!(all.iter().any(|(kind, item, _)| kind == "import" && item == "coal"), "{all:?}");
 
             let nobody = nodes(&page.total(&[shop("Empty", "iron-plate", "5/s", &[])])["graph"]);

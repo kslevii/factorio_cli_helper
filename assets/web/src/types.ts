@@ -97,6 +97,7 @@ export interface GraphLink extends Flow {
   from: number;
   to: number;
   share: number;
+  missing?: number;
 }
 
 export interface DrawingLine {
