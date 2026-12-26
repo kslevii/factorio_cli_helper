@@ -91,7 +91,7 @@ export interface Workshop {
   lines: Line[];
 }
 
-export type GraphNode = { kind: "line"; line: number } | { kind: "import" | "goal" | "surplus"; item: string; rate: number };
+export type GraphNode = { kind: "line"; line: number } | { kind: "import" | "goal" | "surplus" | "missing"; item: string; rate: number };
 
 export interface GraphLink extends Flow {
   from: number;

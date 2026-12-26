@@ -10,7 +10,7 @@ fac web
 
 Opens the workshops in the browser.
 
-A workshop has three views: "Table", "Diagram" (who gives how much to whom and what share of the item it is) and "Sankey" (the same, the width of a band equals the flow). The "All workshops" page adds up electricity, pollution, fuel and machines of all workshops. It has the same three views: in the combined diagram the output of some workshops covers the imports of others, and "left over" is what nobody took.
+A workshop has three views: "Table", "Diagram" (who gives how much to whom and what share of the item it is) and "Sankey" (the same, the width of a band equals the flow). The "All workshops" page adds up electricity, pollution, fuel and machines of all workshops. It has the same three views: in the combined diagram the output of some workshops covers the imports of others, "left over" is what nobody took and "missing" is what the workshops need but do not make enough of.
 
 The table shows how many full belts each item takes and how many inserters the machines need. The belt and the inserter are chosen in the settings. A click on the inserter in the table changes it for the whole workshop.
 

@@ -187,7 +187,7 @@ impl App {
                 })
             }
             (Method::Get, "/api/state") => page.state()?,
-            (Method::Get, "/api/total") => page.total()?,
+            (Method::Get, "/api/total") => page.total(&workshop::load_all()?),
             (Method::Post, "/api/solve") => page.solved(&parse(body)?),
             (Method::Post, "/api/expand") => {
                 let Expand { mut workshop, item } = parse(body)?;
@@ -302,10 +302,11 @@ impl Page {
         }))
     }
 
-    fn total(&self) -> Result<Value> {
-        let plans: Vec<(String, Plan)> =
-            workshop::load_all()?.into_iter().map(|w| (w.name.clone(), solve(self.db(), &self.config, &w))).collect();
-        let total = total(plans.iter().map(|(name, plan)| (name.as_str(), plan)));
+    fn total(&self, workshops: &[Workshop]) -> Value {
+        let plans: Vec<(&str, Plan)> =
+            workshops.iter().map(|w| (w.name.as_str(), solve(self.db(), &self.config, w))).collect();
+        let total = total(plans.iter().map(|(name, plan)| (*name, plan)));
+        let missing = |item: &str| !self.config.is_raw(self.db(), item);
         let line = |g: &crate::graph::Group| {
             json!({
                 "recipe": g.recipe,
@@ -315,7 +316,11 @@ impl Page {
                 "shops": g.shops,
             })
         };
-        Ok(json!({"whole": true, "lines": total.groups.iter().map(line).collect::<Vec<_>>(), "graph": graph_json(&total.graph)}))
+        json!({
+            "whole": true,
+            "lines": total.groups.iter().map(line).collect::<Vec<_>>(),
+            "graph": graph_json(&total.graph, missing),
+        })
     }
 
     fn solved(&self, workshop: &Workshop) -> Value {
@@ -353,7 +358,7 @@ impl Page {
             "surplus": flows(&plan.surplus),
             "electricity": plan.electricity,
             "pollution": plan.pollution,
-            "graph": graph_json(&graph(plan)),
+            "graph": graph_json(&graph(plan), |_| false),
             "fuel": flows(&plan.fuel),
             "warnings": plan.warnings,
             "inserter": inserter,
@@ -361,10 +366,11 @@ impl Page {
     }
 }
 
-fn graph_json(graph: &Graph) -> Value {
+fn graph_json(graph: &Graph, missing: impl Fn(&str) -> bool) -> Value {
     let node = |(i, node): (usize, &Node)| {
         let (kind, item) = match node {
             Node::Line(line) => return json!({"kind": "line", "line": line}),
+            Node::Import(item) if missing(item) => ("missing", item),
             Node::Import(item) => ("import", item),
             Node::Goal(item) => ("goal", item),
             Node::Surplus(item) => ("surplus", item),
@@ -465,6 +471,38 @@ mod tests {
         assert_eq!(saved["plan"]["inserter"], "inserter");
         assert_eq!(get("/api/state")["hands"]["inserter_hand"]["max"], 3);
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn missing_items_are_not_raw_materials() {
+        let shop = |name: &str, item: &str, amount: &str, recipes: &[&str]| -> Workshop {
+            let lines: Vec<Value> = recipes.iter().map(|r| json!({"recipe": r})).collect();
+            serde_json::from_value(json!({"name": name, "goals": [{"item": item, "amount": amount}], "lines": lines})).unwrap()
+        };
+        let nodes = |graph: &Value| -> Vec<(String, String, f64)> {
+            let text = |v: &Value| v.as_str().unwrap().to_string();
+            let nodes = graph["nodes"].as_array().unwrap().iter().filter(|n| n["kind"] != "line");
+            nodes.map(|n| (text(&n["kind"]), text(&n["item"]), n["rate"].as_f64().unwrap())).collect()
+        };
+        for space_age in [true, false] {
+            let config = Config { space_age, ..Config::default() };
+            let page = Page { dbs: localized(&cache::built_in(space_age)), config };
+            let gears = shop("Gears", "iron-gear-wheel", "4/s", &["iron-gear-wheel"]);
+            let plates = shop("Plates", "iron-plate", "5/s", &["iron-plate"]);
+            let ore = shop("Ore", "iron-ore", "2/s", &["mine:iron-ore"]);
+
+            let import = |item: &str, rate: f64| ("import".to_string(), item.to_string(), rate);
+            let missing = |rate: f64| ("missing".to_string(), "iron-plate".to_string(), rate);
+            assert!(nodes(&page.solved(&gears)["plan"]["graph"]).contains(&import("iron-plate", 8.0)));
+            assert!(nodes(&page.total(std::slice::from_ref(&gears))["graph"]).contains(&missing(8.0)));
+
+            let all = nodes(&page.total(&[gears, plates, ore])["graph"]);
+            assert!(all.contains(&missing(3.0)) && all.contains(&import("iron-ore", 3.0)), "{all:?}");
+            assert!(all.iter().any(|(kind, item, _)| kind == "import" && item == "coal"), "{all:?}");
+
+            let nobody = nodes(&page.total(&[shop("Empty", "iron-plate", "5/s", &[])])["graph"]);
+            assert!(nobody.contains(&missing(5.0)) && nobody.contains(&("goal".into(), "iron-plate".into(), 5.0)), "{nobody:?}");
+        }
     }
 
     #[test]

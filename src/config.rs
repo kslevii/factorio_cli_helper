@@ -130,6 +130,10 @@ impl Config {
         own.cloned().or_else(|| db.recipes_for(item).into_iter().next())
     }
 
+    pub fn is_raw(&self, db: &Db, item: &str) -> bool {
+        self.recipe_for(db, item).is_none_or(|r| db.recipes[&r].kind != RecipeKind::Craft)
+    }
+
     pub fn machine_for(&self, db: &Db, recipe: &str) -> Option<String> {
         let can = db.machines_for(recipe);
         let default = Config::default();

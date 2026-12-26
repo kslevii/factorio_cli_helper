@@ -23,6 +23,8 @@ interface NodeInfo {
   icon: Icon;
   machine?: Icon;
   text: string;
+  rate?: string;
+  word: string;
   label: string;
 }
 
@@ -201,9 +203,11 @@ function iconColor(item: string): Promise<string | null> {
 }
 
 const BOX = { w: 92, h: 52, gap: 96, wide: 150 };
-const BAR = { w: 12, gap: 150, label: 84 };
+const BAR = { w: 12, gap: 150, label: 104 };
 
 const goalName = (plan: Drawing): string => (plan.whole ? tr("Left over") : tr("Goal"));
+const importName = (plan: Drawing): string => (plan.whole ? tr("Unknown") : tr("Imports"));
+const importWord = (plan: Drawing): string => (plan.whole ? tr("unknown") : tr("import"));
 
 const itemImage = (item: string): Icon => ({ path: itemKind(item), name: item });
 
@@ -215,21 +219,39 @@ function nodeIcon({ path, name }: Icon, x: number, y: number, size: number): SVG
   return icon;
 }
 
+const sumRates = (links: GraphLink[]): number => links.reduce((s, l) => s + l.rate, 0);
+
 function describe(plan: Drawing): NodeInfo[] {
-  return plan.graph.nodes.map((node): NodeInfo => {
+  return plan.graph.nodes.map((node, v): NodeInfo => {
     if (node.kind === "line") {
       const line = plan.lines[node.line];
       const recipe = db().recipes[line.recipe];
       const main = recipe.outputs[0].item;
-      const icon = recipe.kind === "Craft" && recipe.outputs.length > 1
-        ? { path: `recipe/${line.recipe}`, name: line.recipe } : itemImage(main);
-      return { kind: "line", item: main, icon, machine: { path: `entity/${line.setup.machine}`, name: line.setup.machine }, text: num(line.build),
+      const single = recipe.outputs.length === 1;
+      const icon = recipe.kind === "Craft" && !single ? { path: `recipe/${line.recipe}`, name: line.recipe } : itemImage(main);
+      return { kind: "line", item: main, icon, machine: { path: `entity/${line.setup.machine}`, name: line.setup.machine },
+        text: num(line.build), rate: single ? perSecond(sumRates(plan.graph.links.filter((l) => l.from === v))) : undefined, word: tr("machines: {n}", { n: num(line.build) }),
         label: tr("{recipe}: {machine} x{build} (exactly {exact})", { recipe: recipe.title, machine: title(line.setup.machine), build: line.build, exact: num(line.machines) }) +
           (line.shops ? tr(". Workshops: {list}", { list: line.shops.map(([name, n]) => `${name} ${n}`).join(", ") }) : "") };
     }
-    const what = { import: tr("Imports"), goal: goalName(plan), surplus: tr("Surplus") }[node.kind];
-    return { kind: node.kind, item: node.item, icon: itemImage(node.item), text: perSecond(node.rate), label: `${what}: ${title(node.item)}, ${perSecond(node.rate)}` };
+    const what = { import: importName(plan), goal: goalName(plan), surplus: tr("Surplus"), missing: tr("Missing") }[node.kind];
+    const rate = perSecond(node.rate);
+    return { kind: node.kind, item: node.item, icon: itemImage(node.item), text: rate, rate,
+      word: { import: importWord(plan), goal: goalName(plan).toLowerCase(), surplus: tr("surplus"), missing: tr("missing") }[node.kind],
+      label: `${what}: ${title(node.item)}, ${rate}` };
   });
+}
+
+function summary(plan: Drawing): HTMLElement {
+  const list = (kind: "missing" | "surplus", name: string, nothing: string) => {
+    const found = plan.graph.nodes.flatMap((n) => (n.kind === kind ? [n] : []));
+    return h("div", { class: `row of-${kind}` }, found.length
+      ? [h("span", { class: "word" }, name), found.sort((a, b) => b.rate - a.rate).map(({ item, rate }) => h("span", { class: "part" }, itemIcon(item), title(item), h("b", {}, perSecond(rate))))]
+      : h("span", { class: "sub" }, nothing));
+  };
+  return h("div", { class: "summary" },
+    plan.whole && list("missing", tr("Missing"), tr("Nothing is missing")),
+    list("surplus", tr("Surplus"), tr("No surplus")));
 }
 
 function ports(plan: Drawing, box: Layout, width: number[], sankey: boolean): { a: number; b: number }[] {
@@ -332,9 +354,10 @@ export function flowView(plan: Drawing, sankey: boolean): Child {
       svg("title", {}, n.label),
       svg("rect", { x: left, y: mid - tall / 2, width: w, height: tall, rx: sankey ? 1 : 3, style: `--own:${color(n.item)}` }),
       sankey
-        ? [svg("rect", { class: "hit", x: left, y: mid - 14, width: w + BAR.label, height: 28 }),
+        ? [svg("rect", { class: "hit", x: left, y: mid - 15, width: w + BAR.label, height: 30 }),
            nodeIcon(n.icon, left + w + 6, mid - 12, 24),
-           svg("text", { x: left + w + 34, y: mid + 5 }, n.text)]
+           n.rate && svg("text", { x: left + w + 34, y: mid + 1 }, n.rate),
+           svg("text", { class: "word", x: left + w + 34, y: mid + (n.rate ? 13 : 5) }, n.word)]
         : [nodeIcon(n.icon, left + 8, mid - 18, 36),
            n.machine
              ? [nodeIcon(n.machine, left + 55, mid - 21, 22), svg("text", { x: left + 66, y: mid + 18, "text-anchor": "middle" }, n.text)]
@@ -346,11 +369,14 @@ export function flowView(plan: Drawing, sankey: boolean): Child {
   }
 
   const shown = new Set(info.map((n) => n.kind));
-  const legend = ([["line", tr("machine")], ["import", tr("import")], ["goal", goalName(plan).toLowerCase()], ["surplus", tr("surplus")]] as const).filter(([k]) => shown.has(k));
+  const kinds = [["line", tr("machine")], ["import", importWord(plan)], ["goal", goalName(plan).toLowerCase()], ["surplus", tr("surplus")], ["missing", tr("missing")]] as const;
+  const legend = kinds.filter(([k]) => shown.has(k) && !(sankey && (k === "line" || k === "import")));
   return [
     h("section", { class: "panel" },
+      summary(plan),
       h("div", { class: "scroll" }, picture),
-      h("p", { class: "legend sub" }, legend.map(([k, text]) => h("span", { class: "key-" + k }, text)),
+      h("p", { class: sankey ? "legend bars sub" : "legend sub" }, legend.map(([k, text]) => h("span", { class: "key-" + k }, text)),
+        sankey && h("span", { class: "hint" }, tr("other nodes have the color of the item")),
         h("span", { class: "hint" }, sankey ? tr("The width of a band is items per second, fluids are drawn 10 times thinner.") : tr("The percentage is the share of the item that follows the arrow. Click a node to highlight its links.")))),
     splitTable(plan, info),
   ];

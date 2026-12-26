@@ -283,6 +283,22 @@ fn orders_recipes() {
 }
 
 #[test]
+fn raw_materials_are_mined_or_have_no_recipe() {
+    for space_age in [true, false] {
+        let db = cache::built_in(space_age);
+        let mut config = Config { space_age, ..Config::default() };
+        for (item, raw) in [
+            ("coal", true), ("water", true), ("crude-oil", true), ("stone", true), ("wood", true),
+            ("heavy-oil", false), ("sulfuric-acid", false), ("copper-cable", false), ("stone-brick", false),
+        ] {
+            assert_eq!(config.is_raw(&db, item), raw, "{item}, Space Age: {space_age}");
+        }
+        config.recipes.insert("water".into(), "ice-melting".into());
+        assert_eq!(config.is_raw(&db, "water"), !space_age);
+    }
+}
+
+#[test]
 fn titles_follow_the_language() {
     let db = db("titles");
     let (english, russian) = (db.localized(Lang::En), db.localized(Lang::Ru));
