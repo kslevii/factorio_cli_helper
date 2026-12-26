@@ -1,3 +1,5 @@
+use fac::cache;
+use fac::config::Config;
 use fac::data::{Db, Energy, Kind, RecipeKind};
 use fac::i18n::{self, Lang};
 use fac::save;
@@ -206,6 +208,56 @@ fn reads_inserters_and_their_research() {
 }
 
 #[test]
+fn items_in_the_hand_follow_research() {
+    let (full, base) = (cache::built_in(true), cache::built_in(false));
+    let mut config = Config::default();
+    let hands = |db: &Db, config: &Config, names: [&str; 3]| {
+        names.map(|name| db.inserters.get(name).map_or(0, |i| config.inserter_hand(i)))
+    };
+    let names = ["fast-inserter", "bulk-inserter", "stack-inserter"];
+    assert_eq!(hands(&full, &config, names), [1, 2, 6]);
+    assert_eq!(hands(&base, &config, names), [1, 2, 0]);
+
+    config.set(&full, "inserter_hand", "3").unwrap();
+    config.set(&full, "bulk_inserter_hand", "4").unwrap();
+    assert_eq!((config.research.inserter, config.research.bulk_inserter), (2, 3));
+    assert_eq!(hands(&full, &config, names), [3, 4, 8]);
+
+    config.set(&full, "inserter_hand", "4").unwrap();
+    config.set(&full, "bulk_inserter_hand", "12").unwrap();
+    assert_eq!(hands(&full, &config, names), [4, 12, 16]);
+    assert_eq!(hands(&base, &config, names), [3, 12, 0]);
+
+    for (db, key, value, limits) in [
+        (&full, "inserter_hand", "5", "from 1 to 4"),
+        (&full, "inserter_hand", "0", "from 1 to 4"),
+        (&full, "inserter_hand", "2.5", "from 1 to 4"),
+        (&base, "inserter_hand", "4", "from 1 to 3"),
+        (&full, "bulk_inserter_hand", "1", "from 2 to 12"),
+        (&base, "bulk_inserter_hand", "13", "from 2 to 12"),
+    ] {
+        let error = config.set(db, key, value).unwrap_err().to_string();
+        assert_eq!(error, format!("items in the hand must be {limits}"), "{key} {value}");
+    }
+    config.set(&full, "inserter_hand", "-").unwrap();
+    config.set(&full, "bulk_inserter_hand", "").unwrap();
+    assert_eq!(hands(&full, &config, names), [1, 2, 6]);
+}
+
+#[test]
+fn default_inserter_is_a_setting() {
+    let (full, base) = (cache::built_in(true), cache::built_in(false));
+    let mut config = Config::default();
+    assert_eq!(config.set(&full, "inserter", "nosuch").unwrap_err().to_string(), "no inserter \"nosuch\"");
+    config.set(&full, "inserter", "stack inserter").unwrap();
+    assert_eq!(config.inserter, "stack-inserter");
+    assert!(config.problems(&full).is_empty());
+    assert_eq!(config.problems(&base), ["inserter: no inserter \"stack-inserter\""]);
+    config.set(&full, "inserter", "-").unwrap();
+    assert_eq!(config.inserter, "inserter");
+}
+
+#[test]
 fn builds_mining_and_pumps() {
     let db = db("mining");
     let uranium = &db.recipes["mine:uranium-ore"];
@@ -273,7 +325,7 @@ fn summarizes_save() {
         json!({
             "tick": 216000, "samples": 10, "rockets": 1,
             "research": {"done": 1, "total": 2},
-            "bonuses": {"mining": 0.1, "recipes": {"iron-plate": 0.5}}, "lab": {"speed": 0, "productivity": 0},
+            "bonuses": {"mining": 0.1, "inserter": 1, "bulk_inserter": 3, "recipes": {"iron-plate": 0.5}}, "lab": {"speed": 0, "productivity": 0},
             "groups": [
                 group("nauvis", "2xspeed-module-3@normal", 3, 12.0, json!({"working": 15, "full_output": 15})),
                 group("nauvis", "", 1, 2.0, json!({"full_output": 10}))
@@ -289,6 +341,7 @@ fn summarizes_save() {
         titles,
     )
     .unwrap();
+    assert_eq!((stats.bonuses.inserter, stats.bonuses.bulk_inserter), (1, 3));
     let s = save::summary(&db, &stats);
     assert_eq!(s.play_seconds, 3600);
     assert_eq!(s.surfaces.len(), 1, "an empty surface is not shown");

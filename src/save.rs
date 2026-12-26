@@ -25,6 +25,10 @@ pub struct Bonuses {
     #[serde(default)]
     pub mining: f64,
     #[serde(default)]
+    pub inserter: u32,
+    #[serde(default)]
+    pub bulk_inserter: u32,
+    #[serde(default)]
     pub recipes: BTreeMap<String, f64>,
 }
 

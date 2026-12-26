@@ -1,6 +1,7 @@
 use crate::calc::{self, BeaconSet, ModuleStack, Setup};
-use crate::data::{Db, Kind, Recipe, RecipeKind};
+use crate::data::{Db, Inserter, Kind, Recipe, RecipeKind};
 use crate::i18n::tr;
+use crate::inserter;
 use crate::save::Bonuses;
 use crate::workshop::Amount;
 use anyhow::{Context, Result, anyhow, bail};
@@ -29,6 +30,7 @@ pub struct Config {
     pub drill: String,
     pub belt: String,
     pub belt_stack: u32,
+    pub inserter: String,
     pub fuel: String,
     pub prefer: Vec<String>,
     pub factorio: Option<PathBuf>,
@@ -48,6 +50,7 @@ impl Default for Config {
             drill: "electric-mining-drill".into(),
             belt: "transport-belt".into(),
             belt_stack: 1,
+            inserter: "inserter".into(),
             fuel: "coal".into(),
             prefer: vec![],
             factorio: None,
@@ -93,8 +96,20 @@ impl Config {
     }
 
     pub fn belt_rate(&self, db: &Db) -> f64 {
-        let stack = if db.space_age { self.belt_stack.max(1) } else { 1 };
-        db.belts.get(&self.belt).map_or(15.0, |b| b.speed) * stack as f64
+        self.belt_speed(db) * self.stack_on_belt(db) as f64
+    }
+
+    pub fn belt_speed(&self, db: &Db) -> f64 {
+        db.belts.get(&self.belt).map_or(15.0, |b| b.speed)
+    }
+
+    pub fn stack_on_belt(&self, db: &Db) -> u32 {
+        if db.space_age { self.belt_stack.max(1) } else { 1 }
+    }
+
+    pub fn inserter_hand(&self, inserter: &Inserter) -> u32 {
+        let bonus = if inserter.bulk { self.research.bulk_inserter } else { self.research.inserter };
+        (inserter.hand - inserter.bulk as u32 + bonus).clamp(inserter.hand, inserter.max_hand)
     }
 
     pub fn default_amount(&self, fluid: bool) -> Amount {
@@ -171,6 +186,9 @@ impl Config {
         if !db.belts.contains_key(&self.belt) {
             out.push(tr!("belt: no belt \"{name}\"", name = self.belt));
         }
+        if !db.inserters.contains_key(&self.inserter) {
+            out.push(tr!("inserter: no inserter \"{name}\"", name = self.inserter));
+        }
         if !db.items.get(&self.fuel).is_some_and(|i| i.fuel_value > 0.0) {
             out.push(tr!("fuel: \"{name}\" is not a fuel", name = self.fuel));
         }
@@ -242,6 +260,20 @@ impl Config {
                 Ok(n @ 1..=4) => self.belt_stack = n,
                 _ => bail!(tr!("the stack height must be from 1 to 4")),
             },
+            ("inserter", None) if clear => self.inserter = default.inserter,
+            ("inserter", None) => self.inserter = find_one(db, Kind::Inserter, value)?,
+            ("inserter_hand", None) if clear => self.research.inserter = default.research.inserter,
+            ("bulk_inserter_hand", None) if clear => self.research.bulk_inserter = default.research.bulk_inserter,
+            ("inserter_hand" | "bulk_inserter_hand", None) => {
+                let bulk = head == "bulk_inserter_hand";
+                let plain = inserter::plain(db, bulk).with_context(|| tr!("no inserter \"{query}\"", query = head))?;
+                let hand = value.parse().unwrap_or(0);
+                if !(plain.hand..=plain.max_hand).contains(&hand) {
+                    bail!(tr!("items in the hand must be from {min} to {max}", min = plain.hand, max = plain.max_hand));
+                }
+                let bonus = hand - plain.hand + bulk as u32;
+                *(if bulk { &mut self.research.bulk_inserter } else { &mut self.research.inserter }) = bonus;
+            }
             ("fuel", None) if clear => self.fuel = default.fuel,
             ("fuel", None) => {
                 let name = find_one(db, Kind::Item, value)?;
@@ -294,7 +326,7 @@ impl Config {
                 }
             }
             _ => bail!(tr!(
-                "no setting \"{key}\". Available: space_age, unit, furnace, assembler, drill, belt, belt_stack, fuel, prefer, factorio, modules[.machine], beacons[.machine], recipe.<item>, bonus.mining, bonus.<recipe>",
+                "no setting \"{key}\". Available: space_age, unit, furnace, assembler, drill, belt, belt_stack, inserter, inserter_hand, bulk_inserter_hand, fuel, prefer, factorio, modules[.machine], beacons[.machine], recipe.<item>, bonus.mining, bonus.<recipe>",
                 key = key
             )),
         }

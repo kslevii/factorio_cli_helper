@@ -36,6 +36,7 @@ export interface Db {
   modules: Record<string, { title: string; category: string; tier: number }>;
   beacons: Record<string, { title: string; module_slots: number }>;
   belts: Record<string, { title: string; speed: number }>;
+  inserters: Record<string, { title: string; swing: number; hand: number; max_hand: number }>;
   qualities: Record<string, { title: string; level: number }>;
 }
 
@@ -146,6 +147,7 @@ export interface Config {
   drill: string;
   belt: string;
   belt_stack: number;
+  inserter: string;
   fuel: string;
   prefer: string[];
   modules: Record<string, string>;
@@ -158,6 +160,8 @@ export interface State {
   config: Config;
   problems: string[];
   belt_rate: number;
+  inserters: Record<string, { hand: number; from_belt: number; to_belt: number }>;
+  hands: Partial<Record<"inserter_hand" | "bulk_inserter_hand", { now: number; min: number; max: number }>>;
   default_amount: { item: string; fluid: string };
   own_recipes: Record<string, string>;
   workshops: Entry[];

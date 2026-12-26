@@ -5,6 +5,7 @@ use crate::data::Db;
 use crate::game;
 use crate::graph::{Graph, Node, graph, total};
 use crate::i18n::{self, Lang, tr};
+use crate::inserter;
 use crate::save;
 use crate::solve::{Flow, LinePlan, Plan, solve};
 use crate::workshop::{self, Workshop};
@@ -293,6 +294,8 @@ impl Page {
             "config": self.config,
             "problems": self.config.problems(self.db()),
             "belt_rate": self.config.belt_rate(self.db()),
+            "inserters": inserter::speeds(self.db(), &self.config),
+            "hands": inserter::hands(self.db(), &self.config),
             "default_amount": {"item": self.config.default_amount(false), "fluid": self.config.default_amount(true)},
             "own_recipes": self.own_recipes(),
             "workshops": workshops,
@@ -425,6 +428,27 @@ mod tests {
             let page = Page { dbs: localized(&cache::built_in(space_age)), config };
             assert_eq!(json!(page.own_recipes()), json!({"iron-plate": recipe}));
         }
+    }
+
+    #[test]
+    fn inserters_on_the_page() {
+        let home = std::env::temp_dir().join(format!("fac-web-inserters-{}", std::process::id()));
+        // SAFETY: no other test inside src reads FAC_HOME.
+        unsafe { std::env::set_var("FAC_HOME", &home) };
+        let app = App { dbs: Mutex::new(BTreeMap::new()), fonts: None, port: 0 };
+        let get = |path: &str| app.api(Method::Get, path, "").unwrap().unwrap();
+        let post = |path: &str, body: Value| app.api(Method::Post, path, &body.to_string()).unwrap().unwrap();
+
+        let state = get("/api/state");
+        assert_eq!(state["inserters"]["fast-inserter"], json!({"hand": 1, "from_belt": 2.5, "to_belt": 2.5}));
+        assert_eq!(state["hands"], json!({
+            "inserter_hand": {"now": 1, "min": 1, "max": 4},
+            "bulk_inserter_hand": {"now": 2, "min": 2, "max": 12},
+        }));
+
+        post("/api/config", json!({"key": "space_age", "value": "false"}));
+        assert_eq!(get("/api/state")["hands"]["inserter_hand"]["max"], 3);
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use fac::cache;
 use fac::config::{self, Config, Unit};
-use fac::data::{Beacon, Belt, Db, Effect, Energy, Ingredient, Item, Machine, Module, Product, Quality, Recipe, RecipeKind};
+use fac::data::{Beacon, Belt, Db, Effect, Energy, Ingredient, Inserter, Item, Machine, Module, Product, Quality, Recipe, RecipeKind};
 use fac::tui::{App, Focus};
 use fac::workshop::{self, Amount, Goal, Workshop};
 use ratatui::Terminal;
@@ -140,6 +140,8 @@ fn db() -> Db {
     for (name, title, speed) in [("transport-belt", "Transport belt", 15.0), ("fast-transport-belt", "Fast transport belt", 30.0)] {
         db.belts.insert(name.into(), Belt { title: title.into(), speed });
     }
+    let inserter = Inserter { title: "Inserter".into(), swing: 70.0, hand: 1, max_hand: 4, bulk: false, belt_stack: 1 };
+    db.inserters.insert("inserter".into(), inserter);
     for (name, title, level) in [("normal", "Normal", 0), ("uncommon", "Uncommon", 1), ("rare", "Rare", 2)] {
         db.qualities.insert(
             name.into(),

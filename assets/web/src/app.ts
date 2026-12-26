@@ -364,6 +364,9 @@ function pickFuel(flow: Flow): void {
   })), workshop.fuel && h("button", { class: "quiet", type: "button", onclick: () => choose((w) => { delete w.fuel; }) }, tr("Reset to the settings")));
 }
 
+const insertersBySpeed = (): string[] => Object.entries(db().inserters)
+  .sort((a, b) => b[1].swing - a[1].swing || a[1].hand - b[1].hand).map(([name]) => name);
+
 function pickModules(index: number): void {
   const line = entry().workshop.lines[index];
   const plan = entry().plan.lines[index];
@@ -636,6 +639,13 @@ function settingsView(): Child[] {
   };
   const fuels = Object.entries(db().items).filter(([, i]) => i.fuel_categories.includes("chemical")).sort((a, b) => a[1].fuel_value - b[1].fuel_value).map(([n]) => n);
   const belts = Object.entries(db().belts).sort((a, b) => a[1].speed - b[1].speed).map(([n]) => n);
+  const hand = (label: string, key: "inserter_hand" | "bulk_inserter_hand") => {
+    const range = state.hands[key];
+    return range && h("div", { class: "setting" }, h("span", {}, label), h("div", { class: "row" }, Array.from({ length: range.max - range.min + 1 }, (_, i) => range.min + i).map((n) =>
+      h("button", { class: "slot" + (n === range.now ? " on" : ""), type: "button", "aria-pressed": String(n === range.now), onclick: () => setConfig(key, n) }, n))));
+  };
+  const inserter = state.inserters[c.inserter];
+  const stack = state.inserters["stack-inserter"];
   const withSlots = Object.entries(db().machines).filter(([, m]) => m.uses_modules && m.module_slots).map(([n]) => n);
   const own = Object.keys({ ...c.modules, ...c.beacons }).filter((m) => m !== "*" && db().machines[m]);
   const bonuses = c.space_age ? Object.entries(c.research.recipes) : [];
@@ -672,6 +682,12 @@ function settingsView(): Child[] {
         db().space_age && h("div", { class: "setting" }, h("span", {}, tr("Items per stack")), h("div", { class: "row" }, [1, 2, 3, 4].map((n) =>
           h("button", { class: "slot" + (n === c.belt_stack ? " on" : ""), type: "button", "aria-pressed": String(n === c.belt_stack), onclick: () => setConfig("belt_stack", n) }, n)))),
         h("p", { class: "sub" }, tr("A full belt carries {n} items per second", { n: num(state.belt_rate) }))),
+      h("section", { class: "panel" }, h("h2", {}, tr("Inserter")),
+        choice(tr("Type"), "inserter", insertersBySpeed(), c.inserter, itemIcon),
+        hand(tr("Items in the hand"), "inserter_hand"),
+        hand(tr("Items in the hand of bulk inserters"), "bulk_inserter_hand"),
+        inserter && h("p", { class: "sub" }, tr("Takes {take} from a belt and puts {put} on it", { take: perSecond(inserter.from_belt), put: perSecond(inserter.to_belt) })),
+        stack && state.hands.bulk_inserter_hand && h("p", { class: "sub" }, tr("Stack inserters carry {n} more than bulk ones", { n: stack.hand - state.hands.bulk_inserter_hand.now }))),
       h("section", { class: "panel" }, h("h2", {}, tr("Default modules and beacons")),
         h("p", { class: "sub" }, tr("s is speed, p productivity, e efficiency, the digit is the tier. p3 fills all slots, 2p3,2s3 splits them. 8s3 is eight beacons with speed module 3.")),
         text(tr("Modules in all machines"), "modules", c.modules["*"] || "", tr("for example p3")),

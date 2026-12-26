@@ -68,6 +68,9 @@ Beacons: `8s3` is eight beacons full of speed module 3. `4s3,4s2` is two sets. `
 fac set furnace electric-furnace      # default furnace
 fac set assembler assembling-machine-3
 fac set belt fast-transport-belt
+fac set inserter fast-inserter
+fac set inserter_hand 3               # items in the hand, depends on research
+fac set bulk_inserter_hand 4          # the same for bulk ones, a stack inserter carries 4 more
 fac set unit belt                     # new goals in belts: second, minute, belt or machine
 fac set modules p3                    # in all machines
 fac set modules.electric-furnace 2p2  # only in this one

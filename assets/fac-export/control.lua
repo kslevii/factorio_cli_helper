@@ -189,7 +189,8 @@ local function write()
     out.research.level = current.level
     out.research.progress = force.research_progress
   end
-  out.bonuses = {mining = force.mining_drill_productivity_bonus, recipes = {}}
+  out.bonuses = {mining = force.mining_drill_productivity_bonus, inserter = force.inserter_stack_size_bonus,
+                 bulk_inserter = force.bulk_inserter_capacity_bonus, recipes = {}}
   out.lab = {speed = force.laboratory_speed_modifier, productivity = force.laboratory_productivity_bonus}
   for name, recipe in pairs(force.recipes) do
     if recipe.productivity_bonus > 0 then out.bonuses.recipes[name] = recipe.productivity_bonus end
