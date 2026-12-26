@@ -161,8 +161,21 @@ td:last-child, th:last-child { padding-right: 0; }
 .summary { display: grid; gap: 4px; margin-bottom: 12px; --icon: 24px; }
 .summary .row { gap: 4px 16px; }
 .summary .word { min-width: 6em; font-weight: 600; }
-.of-missing > .word { color: var(--missing); }
-.of-surplus > .word { color: var(--surplus); }
+.of-missing > .word, .card.of-missing p .word { color: var(--missing); }
+.of-surplus > .word, .card.of-surplus p .word { color: var(--surplus); }
+
+.canvas { position: relative; }
+.card { position: absolute; width: 300px; max-width: 100%; padding: 10px 12px 12px; background: var(--raised); border-radius: 3px; box-shadow: 0 4px 18px #000a; font-size: 14px; --icon: 20px; }
+.card header { align-items: start; --icon: 32px; }
+.card h2 { overflow-wrap: anywhere; }
+.card h3 { margin: 10px 0 2px; font-size: 14px; color: var(--muted); }
+.card .name { flex: 1; min-width: 0; }
+.card .pair { gap: 8px; padding: 2px 0; }
+.card ul { list-style: none; }
+.card .item + ul { padding-left: 28px; }
+.card .part { width: 2.6em; justify-content: flex-end; }
+.card .close { padding: 0 6px; font-size: 20px; line-height: 1; color: var(--muted); }
+.card .close:hover { color: var(--text); }
 .stack > .tabs { margin-bottom: 0; }
 .nowrap { white-space: nowrap; }
 .split .row, .shares { gap: 4px 14px; }

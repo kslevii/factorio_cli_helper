@@ -22,10 +22,12 @@ interface NodeInfo {
   item: string;
   icon: Icon;
   machine?: Icon;
+  name: string;
   text: string;
   rate?: string;
   word: string;
   label: string;
+  details: string[];
 }
 
 function rankNodes(count: number, links: GraphLink[]): { edges: Edge[]; rank: number[] } {
@@ -229,17 +231,47 @@ function describe(plan: Drawing): NodeInfo[] {
       const main = recipe.outputs[0].item;
       const single = recipe.outputs.length === 1;
       const icon = recipe.kind === "Craft" && !single ? { path: `recipe/${line.recipe}`, name: line.recipe } : itemImage(main);
-      return { kind: "line", item: main, icon, machine: { path: `entity/${line.setup.machine}`, name: line.setup.machine },
-        text: num(line.build), rate: single ? perSecond(sumRates(plan.graph.links.filter((l) => l.from === v))) : undefined, word: tr("machines: {n}", { n: num(line.build) }),
-        label: tr("{recipe}: {machine} x{build} (exactly {exact})", { recipe: recipe.title, machine: title(line.setup.machine), build: line.build, exact: num(line.machines) }) +
-          (line.shops ? tr(". Workshops: {list}", { list: line.shops.map(([name, n]) => `${name} ${n}`).join(", ") }) : "") };
+      const details = [tr("{machine} x{build} (exactly {exact})", { machine: title(line.setup.machine), build: line.build, exact: num(line.machines) })];
+      if (line.shops) details.push(tr("Workshops: {list}", { list: line.shops.map(([name, n]) => `${name} ${n}`).join(", ") }));
+      return { kind: "line", item: main, icon, machine: { path: `entity/${line.setup.machine}`, name: line.setup.machine }, name: recipe.title,
+        text: num(line.build), rate: single ? perSecond(sumRates(plan.graph.links.filter((l) => l.from === v))) : undefined,
+        word: tr("machines: {n}", { n: num(line.build) }), label: `${recipe.title}: ${details.join(". ")}`, details };
     }
     const what = { import: importName(plan), goal: goalName(plan), surplus: tr("Surplus"), missing: tr("Missing") }[node.kind];
     const rate = perSecond(node.rate);
-    return { kind: node.kind, item: node.item, icon: itemImage(node.item), text: rate, rate,
+    return { kind: node.kind, item: node.item, icon: itemImage(node.item), name: title(node.item), text: rate, rate,
       word: { import: importWord(plan), goal: goalName(plan).toLowerCase(), surplus: tr("surplus"), missing: tr("missing") }[node.kind],
-      label: `${what}: ${title(node.item)}, ${rate}` };
+      label: `${what}: ${title(node.item)}, ${rate}`, details: [] };
   });
+}
+
+function nodeCard(plan: Drawing, info: NodeInfo[], v: number, close: (e: MouseEvent) => void): HTMLElement {
+  const node = info[v];
+  const { links } = plan.graph;
+  const ends = (list: GraphLink[], end: "from" | "to") => h("ul", {}, list.slice().sort((a, b) => b.rate - a.rate).map((l) => {
+    const other = info[l[end]];
+    const maker = end === "from" && other.name === title(l.item) ? other.machine : undefined;
+    const icon = maker ?? other.icon;
+    return h("li", { class: `pair of-${other.kind}`, title: other.label }, image(icon.path, icon.name),
+      other.kind === "line" ? h("span", { class: "name" }, maker ? title(maker.name) : other.name) : h("span", { class: "name word" }, other.word),
+      h("span", {}, perSecond(l.rate)), h("span", { class: "part sub" }, end === "to" && share(l.share)));
+  }));
+  const block = (heading: string, list: GraphLink[], end: "from" | "to"): Child => {
+    if (!list.length) return null;
+    if (node.kind !== "line") return [h("h3", {}, heading), ends(list, end)];
+    const items = [...new Set(list.map((l) => l.item))].map((item) => list.filter((l) => l.item === item)).sort((a, b) => sumRates(b) - sumRates(a));
+    return [h("h3", {}, heading), items.map((same) => [
+      h("div", { class: "pair item" }, itemIcon(same[0].item), h("span", { class: "name" }, title(same[0].item)), h("b", {}, perSecond(sumRates(same)))),
+      ends(same, end)])];
+  };
+  return h("section", { class: `card of-${node.kind}`, "aria-label": node.name },
+    h("header", { class: "pair" }, slot(image(node.icon.path, node.icon.name)),
+      h("div", { class: "name" }, h("h2", {}, node.name),
+        node.kind !== "line" && h("p", {}, h("b", {}, node.text), " ", h("span", { class: "word" }, node.word)),
+        node.details.map((text) => h("p", { class: "sub" }, text))),
+      h("button", { class: "close", type: "button", "aria-label": tr("Close"), title: tr("Close"), onclick: close }, "\u00d7")),
+    block(node.kind === "line" ? tr("Takes") : tr("Comes from"), links.filter((l) => l.to === v), "from"),
+    block(node.kind === "line" ? tr("Gives") : tr("Goes to"), links.filter((l) => l.from === v), "to"));
 }
 
 function summary(plan: Drawing): HTMLElement {
@@ -333,7 +365,9 @@ export function flowView(plan: Drawing, sankey: boolean): Child {
   });
 
   const picture = svg("svg", { class: sankey ? "flow sankey" : "flow", viewBox: `0 0 ${total.w} ${total.h}`, style: `min-width:${Math.round(total.w * 0.72)}px;max-width:${Math.round(total.w * 1.15)}px`, role: "group", "aria-label": tr("Workshop diagram") });
+  const canvas = h("div", { class: "canvas" }, picture);
   let pinned: number | null = null;
+  let card: HTMLElement | null = null;
   const highlight = (v: number | null) => {
     picture.classList.toggle("picked", v !== null);
     const near = new Set([v]);
@@ -345,12 +379,46 @@ export function flowView(plan: Drawing, sankey: boolean): Child {
     });
     picture.querySelectorAll(".node").forEach((el, i) => el.classList.toggle("on", near.has(i)));
   };
+  const place = () => {
+    if (pinned === null || !card) return;
+    const gap = 10;
+    canvas.style.minHeight = "";
+    const [all, node, size, view] = [canvas, boxes[pinned], card, canvas.parentElement!].map((el) => el.getBoundingClientRect());
+    const right = Math.min(view.right, all.left + picture.getBoundingClientRect().width);
+    const beside = node.right + gap + size.width <= right ? node.right + gap : node.left - gap - size.width;
+    const below = beside < Math.max(view.left, all.left);
+    const left = below ? Math.max(Math.min(node.left, right - size.width), view.left) : beside;
+    const lowest = Math.min(all.bottom, window.innerHeight - gap) - size.height;
+    const top = below ? node.bottom + gap : Math.max(Math.min(node.top, lowest), Math.max(all.top, gap));
+    card.style.left = `${left - all.left}px`;
+    card.style.top = `${top - all.top}px`;
+    canvas.style.minHeight = `${top - all.top + size.height}px`;
+  };
+  const pin = (v: number | null) => {
+    pinned = v;
+    highlight(v);
+    card?.remove();
+    card = v === null ? null : nodeCard(plan, info, v, (e) => {
+      pin(null);
+      if (!e.detail) boxes[v].focus();
+    });
+    canvas.style.minHeight = "";
+    document.removeEventListener("keydown", release);
+    if (!card) return;
+    document.addEventListener("keydown", release);
+    canvas.append(card);
+    place();
+  };
+  const release = (e: KeyboardEvent) => {
+    if (!canvas.isConnected) document.removeEventListener("keydown", release);
+    else if (e.key === "Escape" && !document.querySelector("dialog[open]")) pin(null);
+  };
   const boxes = info.map((n, v) => {
     const [left, mid, tall] = [x(box.column[v]), y(box.y[v]), box.size[v]];
-    const pin = () => { pinned = pinned === v ? null : v; highlight(pinned); };
+    const toggle = () => pin(pinned === v ? null : v);
     return svg("g", { class: `node ${n.kind}`, tabindex: 0, role: "button", "aria-label": n.label,
-      onmouseenter: () => highlight(v), onmouseleave: () => highlight(pinned), onfocus: () => highlight(v), onblur: () => highlight(pinned), onclick: pin,
-      onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pin(); } } },
+      onmouseenter: () => highlight(v), onmouseleave: () => highlight(pinned), onfocus: () => highlight(v), onblur: () => highlight(pinned), onclick: toggle,
+      onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } } },
       svg("title", {}, n.label),
       svg("rect", { x: left, y: mid - tall / 2, width: w, height: tall, rx: sankey ? 1 : 3, style: `--own:${color(n.item)}` }),
       sankey
@@ -371,13 +439,15 @@ export function flowView(plan: Drawing, sankey: boolean): Child {
   const shown = new Set(info.map((n) => n.kind));
   const kinds = [["line", tr("machine")], ["import", importWord(plan)], ["goal", goalName(plan).toLowerCase()], ["surplus", tr("surplus")], ["missing", tr("missing")]] as const;
   const legend = kinds.filter(([k]) => shown.has(k) && !(sankey && (k === "line" || k === "import")));
+  new ResizeObserver(place).observe(picture);
   return [
     h("section", { class: "panel" },
       summary(plan),
-      h("div", { class: "scroll" }, picture),
+      h("div", { class: "scroll" }, canvas),
       h("p", { class: sankey ? "legend bars sub" : "legend sub" }, legend.map(([k, text]) => h("span", { class: "key-" + k }, text)),
         sankey && h("span", { class: "hint" }, tr("other nodes have the color of the item")),
-        h("span", { class: "hint" }, sankey ? tr("The width of a band is items per second, fluids are drawn 10 times thinner.") : tr("The percentage is the share of the item that follows the arrow. Click a node to highlight its links.")))),
+        h("span", { class: "hint" }, sankey ? tr("The width of a band is items per second, fluids are drawn 10 times thinner.") : tr("The percentage is the share of the item that follows the arrow.")),
+        h("span", { class: "hint" }, tr("Click a node to see what it takes and gives.")))),
     splitTable(plan, info),
   ];
 }
