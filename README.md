@@ -12,6 +12,8 @@ Opens the workshops in the browser.
 
 A workshop has three views: "Table", "Diagram" (who gives how much to whom and what share of the item it is) and "Sankey" (the same, the width of a band equals the flow). The "All workshops" page adds up electricity, pollution, fuel and machines of all workshops. It has the same three views: in the combined diagram the output of some workshops covers the imports of others, and "left over" is what nobody took.
 
+The table shows how many full belts each item takes and how many inserters the machines need. The belt and the inserter are chosen in the settings. A click on the inserter in the table changes it for the whole workshop.
+
 Workshops in the side panel are moved by dragging. The pencil next to a workshop changes its name and icon, until then the icon is the one of the first goal.
 
 The fuel of a workshop is changed by clicking it in the "Energy and pollution" panel. Until one is chosen, `fac set fuel` applies.
@@ -90,6 +92,7 @@ Modules forbidden for a recipe are skipped. Files are stored in `~/.config/fac`,
 - Speed, productivity and consumption follow the formulas of Factorio 2.1. `tests/engine.rs` checks them against measurements taken from game 2.1.28.
 - A workshop is solved as a linear program: meet the goals with the least imports. That is why oil with cracking and loops like Kovarex enrichment work.
 - The number of beacons means "how many reach each machine". Beacon power is not included in the total: it depends on the layout.
+- Inserters are counted for a machine that takes everything from the chosen belt and puts everything on it. It is the smallest number by speed: ingredients on several belts may need more. Their speed is measured in game 2.1.28: a bulk inserter that moves 30 items/s between chests puts only 7 on a yellow belt. 564 measurements are in `tests/fixtures/inserters_2_1_28.json`, the error is below 3% for putting on a belt and below 13% for taking from it.
 - Pollution is the machine's base value multiplied by its energy consumption and the pollution bonus of modules. 28 measurements from the game are in `tests/fixtures/pollution_2_1_28.json`. Spores of agricultural towers are not counted.
 - Furnace fuel is taken from the same workshop if it makes any, otherwise it is shown apart from the imports.
 - Oil and other fluid fields are calculated at a yield of 100%.

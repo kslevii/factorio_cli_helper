@@ -1,5 +1,7 @@
 use crate::config::Config;
-use crate::data::{Db, Inserter};
+use crate::data::{Db, Inserter, RecipeKind};
+use crate::solve::{Flow, LinePlan};
+use crate::workshop::Workshop;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -15,6 +17,13 @@ pub struct Hand {
     pub now: u32,
     pub min: u32,
     pub max: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Count {
+    pub input: u32,
+    pub output: u32,
+    pub total: u32,
 }
 
 pub fn speed(inserter: &Inserter, hand: u32, belt: f64, stack: u32) -> Speed {
@@ -55,4 +64,27 @@ pub fn hands(db: &Db, config: &Config) -> BTreeMap<&'static str, Hand> {
             Some((key, Hand { now: config.inserter_hand(i), min: i.hand, max: i.max_hand }))
         })
         .collect()
+}
+
+pub fn chosen<'a>(db: &'a Db, config: &Config, workshop: &Workshop) -> Option<&'a str> {
+    let last = Config::default().inserter;
+    [workshop.inserter.as_ref(), Some(&config.inserter), Some(&last)]
+        .into_iter()
+        .flatten()
+        .find_map(|name| db.inserters.get_key_value(name))
+        .map(|(name, _)| name.as_str())
+}
+
+pub fn count(db: &Db, config: &Config, inserter: &str, line: &LinePlan) -> Option<Count> {
+    let (speed, recipe) = (at_belt(db, config, db.inserters.get(inserter)?), db.recipes.get(&line.recipe)?);
+    let solid = |flows: &[Flow]| -> f64 {
+        flows.iter().filter(|f| db.items.get(&f.item).is_some_and(|i| !i.fluid)).map(|f| f.rate).sum()
+    };
+    let per_machine = |rate: f64, speed: f64| {
+        if line.machines > 0.0 { (rate / line.machines / speed - 1e-6).ceil().max(0.0) as u32 } else { 0 }
+    };
+    let input = per_machine(solid(&line.inputs) + line.fuel.as_ref().map_or(0.0, |f| f.rate), speed.from_belt);
+    // Mining drills put the ore on a belt themselves.
+    let output = if recipe.kind == RecipeKind::Craft { per_machine(solid(&line.outputs), speed.to_belt) } else { 0 };
+    Some(Count { input, output, total: line.machines_ceil() * (input + output) })
 }

@@ -96,7 +96,11 @@ td:last-child, th:last-child { padding-right: 0; }
 .count { font-size: 24px; font-weight: 600; line-height: 1.1; }
 .sub { color: var(--muted); font-size: 14px; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.lines td:nth-child(5) .pair { padding: 1px 0; }
+.flows { white-space: nowrap; }
+.lines .each { min-width: 7em; }
+.flows .pair { padding: 1px 0; gap: 6px; }
+.flows .rate { min-width: 3em; }
+.belts { display: inline-flex; align-items: center; gap: 4px; --icon: 18px; color: var(--muted); }
 .off { opacity: .55; }
 .below { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; margin-top: 16px; align-items: start; }
 .facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; }

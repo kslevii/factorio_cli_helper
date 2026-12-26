@@ -319,11 +319,12 @@ impl Page {
     }
 
     fn solved(&self, workshop: &Workshop) -> Value {
-        json!({"workshop": workshop, "plan": self.plan_json(&solve(self.db(), &self.config, workshop))})
+        json!({"workshop": workshop, "plan": self.plan_json(workshop, &solve(self.db(), &self.config, workshop))})
     }
 
-    fn plan_json(&self, plan: &Plan) -> Value {
+    fn plan_json(&self, workshop: &Workshop, plan: &Plan) -> Value {
         let db = self.db();
+        let inserter = inserter::chosen(db, &self.config, workshop);
         let line = |l: &LinePlan| {
             let allowed: Vec<&String> = match db.recipes.get(&l.recipe) {
                 Some(r) => db.modules.keys().filter(|m| calc::module_allowed(db, r, &l.setup.machine, m)).collect(),
@@ -335,6 +336,7 @@ impl Page {
                 "setup": l.setup,
                 "machines": l.machines,
                 "build": l.machines_ceil(),
+                "inserters": inserter.and_then(|i| inserter::count(db, &self.config, i, l)),
                 "inputs": flows(&l.inputs),
                 "outputs": flows(&l.outputs),
                 "effect": l.rates.effect,
@@ -354,6 +356,7 @@ impl Page {
             "graph": graph_json(&graph(plan)),
             "fuel": flows(&plan.fuel),
             "warnings": plan.warnings,
+            "inserter": inserter,
         })
     }
 }
@@ -446,7 +449,20 @@ mod tests {
             "bulk_inserter_hand": {"now": 2, "min": 2, "max": 12},
         }));
 
+        let plates = json!({
+            "name": "Plates",
+            "inserter": "stack-inserter",
+            "goals": [{"item": "iron-plate", "amount": "15/s"}],
+            "lines": [{"recipe": "iron-plate"}],
+        });
+        let saved = post("/api/workshop", json!({"workshop": plates}));
+        assert_eq!(saved["plan"]["inserter"], "stack-inserter");
+        assert_eq!(saved["plan"]["lines"][0]["inserters"], json!({"input": 1, "output": 1, "total": 48}));
+
         post("/api/config", json!({"key": "space_age", "value": "false"}));
+        let saved = post("/api/workshop", json!({"workshop": plates, "old_name": "Plates"}));
+        assert_eq!(saved["workshop"]["inserter"], "stack-inserter");
+        assert_eq!(saved["plan"]["inserter"], "inserter");
         assert_eq!(get("/api/state")["hands"]["inserter_hand"]["max"], 3);
         std::fs::remove_dir_all(home).unwrap();
     }

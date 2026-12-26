@@ -3,6 +3,7 @@ use fac::calc::{BeaconSet, Setup, rates};
 use fac::config::{Config, parse_modules};
 use fac::data::Db;
 use fac::graph::{Node, graph};
+use fac::inserter;
 use fac::save::SaveStats;
 use fac::solve::solve;
 use fac::workshop::{Amount, Goal, Line, Workshop};
@@ -119,5 +120,47 @@ fn flows_match_factoriolab() {
         let want = machines[&line.recipe][1].as_f64().unwrap();
         let got = (line.machines * 10.0 - 1e-6).ceil() / 10.0;
         assert!((got - want).abs() < 1e-6, "{}: {} machines, FactorioLab has {want}", line.recipe, line.machines);
+    }
+}
+
+#[test]
+fn inserters_at_each_machine() {
+    let (db, config) = (cache::built_in(true), Config::default());
+    let count_with = |own: Option<&str>, recipe: &str, machine: &str, rate: f64| {
+        let item = db.recipes[recipe].outputs[0].item.clone();
+        let workshop = Workshop {
+            goals: vec![Goal { item, amount: Amount::PerSecond(rate) }],
+            lines: vec![Line { recipe: recipe.into(), machine: Some(machine.into()), ..Default::default() }],
+            inserter: own.map(String::from),
+            ..Default::default()
+        };
+        let chosen = inserter::chosen(&db, &config, &workshop).unwrap();
+        let count = inserter::count(&db, &config, chosen, &solve(&db, &config, &workshop).lines[0]).unwrap();
+        (count.input, count.output, count.total)
+    };
+    let count = |recipe: &str, machine: &str, rate: f64| count_with(None, recipe, machine, rate);
+    assert_eq!(count("iron-plate", "steel-furnace", 30.0), (1, 1, 96));
+    assert_eq!(count("copper-cable", "assembling-machine-2", 6.0), (2, 4, 12));
+    assert_eq!(count("mine:iron-ore", "electric-mining-drill", 30.0), (0, 0, 0));
+    let (input, output, _) = count("mine:iron-ore", "burner-mining-drill", 1.0);
+    assert_eq!((input, output), (1, 0));
+    assert_eq!(count_with(Some("fast-inserter"), "copper-cable", "assembling-machine-2", 6.0), (1, 2, 6));
+    assert_eq!(count("sulfuric-acid", "chemical-plant", 50.0), (7, 0, 7));
+}
+
+#[test]
+fn inserter_of_a_workshop() {
+    let (full, base) = (cache::built_in(true), cache::built_in(false));
+    let workshop = |own: Option<&str>| Workshop { inserter: own.map(String::from), ..Default::default() };
+    let config = |name: &str| Config { inserter: name.into(), ..Default::default() };
+    for (db, own, setting, want) in [
+        (&full, None, "fast-inserter", "fast-inserter"),
+        (&full, Some("bulk-inserter"), "fast-inserter", "bulk-inserter"),
+        (&full, Some("stack-inserter"), "fast-inserter", "stack-inserter"),
+        (&base, Some("stack-inserter"), "fast-inserter", "fast-inserter"),
+        (&base, Some("stack-inserter"), "stack-inserter", "inserter"),
+        (&full, None, "nope", "inserter"),
+    ] {
+        assert_eq!(inserter::chosen(db, &config(setting), &workshop(own)), Some(want), "{own:?} {setting}");
     }
 }

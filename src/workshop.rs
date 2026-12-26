@@ -17,6 +17,8 @@ pub struct Workshop {
     pub order: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fuel: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inserter: Option<String>,
     #[serde(default)]
     pub goals: Vec<Goal>,
     #[serde(default)]

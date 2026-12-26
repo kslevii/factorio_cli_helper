@@ -367,6 +367,16 @@ function pickFuel(flow: Flow): void {
 const insertersBySpeed = (): string[] => Object.entries(db().inserters)
   .sort((a, b) => b[1].swing - a[1].swing || a[1].hand - b[1].hand).map(([name]) => name);
 
+function pickInserter(): void {
+  const { workshop, plan } = entry();
+  const choose = (change: (workshop: Workshop) => void) => { closeDialog(); edit(change); };
+  openDialog(tr("Workshop inserter"), h("div", {}, insertersBySpeed().map((name) => {
+    const { from_belt, to_belt } = state.inserters[name];
+    return h("button", { class: "pick", type: "button", "aria-pressed": String(name === plan.inserter), onclick: () => choose((w) => { w.inserter = name; }) },
+      slot(itemIcon(name)), title(name), h("span", { class: "sub" }, tr("takes {take}, puts {put}", { take: perSecond(from_belt), put: perSecond(to_belt) })));
+  })), workshop.inserter && h("button", { class: "quiet", type: "button", onclick: () => choose((w) => { delete w.inserter; }) }, tr("Reset to the settings")));
+}
+
 function pickModules(index: number): void {
   const line = entry().workshop.lines[index];
   const plan = entry().plan.lines[index];
@@ -429,6 +439,27 @@ function goalView(goal: Goal, index: number, single: boolean): HTMLElement {
     !single && h("button", { class: "quiet", type: "button", onclick: () => edit((w) => { w.goals.splice(index, 1); }) }, tr("Remove")));
 }
 
+const belts = (f: Flow): string => (db().items[f.item]?.fluid ? "" : num(f.rate / state.belt_rate));
+
+function flowCell(flow: Flow): HTMLElement {
+  const { belt } = state.config;
+  const count = belts(flow);
+  return h("div", { class: "pair small" }, itemIcon(flow.item), h("span", { class: "rate", title: title(flow.item) }, perSecond(flow.rate)),
+    count && h("span", { class: "belts", title: tr("Full belts, {belt}: {n}", { belt: title(belt), n: count }) }, itemIcon(belt), count));
+}
+
+function insertersCell({ inserters }: LinePlan): Child {
+  const { inserter } = entry().plan;
+  if (!inserter || !inserters?.total) return h("span", { class: "sub" }, tr("none"));
+  const { input, output, total } = inserters;
+  const each = !output ? tr("{input} in per machine", { input })
+    : !input ? tr("{output} out per machine", { output })
+    : tr("{input} in, {output} out per machine", { input, output });
+  return h("button", { class: "pair", type: "button", title: tr("Change the inserter of the workshop"), onclick: pickInserter },
+    slot(itemIcon(inserter), { label: title(inserter) }),
+    h("span", {}, h("span", { class: "count" }, total), h("div", { class: "sub each" }, each)));
+}
+
 function lineView(line: Line, plan: LinePlan, index: number): HTMLElement {
   const recipe = db().recipes[line.recipe];
   const machine = db().machines[plan.setup.machine];
@@ -447,6 +478,7 @@ function lineView(line: Line, plan: LinePlan, index: number): HTMLElement {
           slot(machineIcon(plan.setup.machine), { quality: plan.setup.quality }),
           h("span", {}, h("span", { class: "count" }, plan.build), h("div", { class: "sub" }, tr("exactly {n}", { n: num(plan.machines) }))))
       : h("span", { class: "warn" }, tr("no suitable machine"))),
+    h("td", {}, insertersCell(plan)),
     h("td", {}, machine && machine.uses_modules && machine.module_slots
       ? h("button", { class: "row small", type: "button", title: effects || tr("Choose modules"), "aria-label": tr("Modules"), onclick: () => pickModules(index) },
           plan.setup.modules.length
@@ -460,12 +492,12 @@ function lineView(line: Line, plan: LinePlan, index: number): HTMLElement {
                 b.modules.map((m) => slot(itemIcon(m.name), { count: m.count, quality: m.quality, label: title(m.name) }))])
             : h("span", { class: "slot void" }))
       : h("span", { class: "sub" }, tr("none"))),
-    h("td", {}, plan.outputs.map((f) => h("div", { class: "pair small" }, itemIcon(f.item), h("span", { title: title(f.item) }, perSecond(f.rate))))),
+    h("td", { class: "flows" }, [...plan.inputs, ...(plan.fuel ? [plan.fuel] : [])].map(flowCell)),
+    h("td", { class: "flows" }, plan.outputs.map(flowCell)),
     h("td", { class: "num" }, h("button", { class: "quiet", type: "button", "aria-label": tr("Remove recipe {name}", { name }), onclick: () => edit((w) => { w.lines.splice(index, 1); }) }, tr("Remove"))));
 }
 
 function flowTable(heading: string, flows: Flow[], action?: (flow: Flow) => Child): HTMLElement {
-  const belts = (f: Flow) => (db().items[f.item]?.fluid ? "" : num(f.rate / state.belt_rate));
   return h("section", { class: "panel" }, h("h2", {}, heading), h("div", { class: "scroll" }, h("table", {},
     h("thead", {}, h("tr", {}, h("th", {}, tr("Item")), h("th", { class: "num" }, tr("Per second")), h("th", { class: "num" }, tr("Belts")), action && h("th", {}))),
     h("tbody", {}, flows.map((f) => h("tr", {},
@@ -491,7 +523,7 @@ function shopView(): Child[] {
   rename.addEventListener("keydown", (e) => { if (e.key === "Enter") rename.blur(); });
   const table = () => [
     h("section", { class: "panel" }, h("div", { class: "scroll" }, h("table", { class: "lines" },
-      h("thead", {}, h("tr", {}, [tr("Recipe"), tr("Machines"), tr("Modules"), tr("Beacons"), tr("Output"), ""].map((t) => h("th", {}, t)))),
+      h("thead", {}, h("tr", {}, [tr("Recipe"), tr("Machines"), tr("Inserters"), tr("Modules"), tr("Beacons"), tr("Used up"), tr("Output"), ""].map((t) => h("th", {}, t)))),
       h("tbody", {}, workshop.lines.map((l, i) => lineView(l, plan.lines[i], i)))))),
     h("div", { class: "below" },
       plan.imports.length ? flowTable(tr("Imports"), plan.imports, makeHere) : null,

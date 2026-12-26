@@ -608,6 +608,27 @@ fn workshops_keep_their_order_and_icon() {
 }
 
 #[test]
+fn own_inserter_survives_a_change_in_the_terminal() {
+    let _home = Home::new();
+    drop(plates());
+    let file = config::home().join("workshops/iron plate.toml");
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("inserter"));
+
+    let mut own = workshop::load_all().unwrap().remove(0);
+    own.inserter = Some("fast-inserter".into());
+    workshop::save(&own).unwrap();
+    let mut app = app();
+    while app.focus() != Focus::Lines {
+        press(&mut app, KeyCode::Tab);
+    }
+    press(&mut app, KeyCode::Char('m'));
+    enter(&mut app, "electric");
+    assert_eq!(app.workshops()[0].lines[0].machine.as_deref(), Some("electric-furnace"));
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("inserter = \"fast-inserter\"") && text.contains("electric-furnace"), "{text}");
+}
+
+#[test]
 fn unit_of_a_new_goal() {
     let mut config = Config::default();
     assert_eq!(config.default_amount(false), Amount::PerSecond(1.0));

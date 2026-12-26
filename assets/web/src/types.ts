@@ -86,6 +86,7 @@ export interface Workshop {
   icon?: string;
   order?: number;
   fuel?: string;
+  inserter?: string;
   goals: Goal[];
   lines: Line[];
 }
@@ -115,6 +116,7 @@ export interface Drawing {
 export interface LinePlan extends DrawingLine {
   setup: Setup;
   allowed_modules: string[];
+  inserters: { input: number; output: number; total: number } | null;
   inputs: Flow[];
   outputs: Flow[];
   effect: { speed: number; productivity: number; consumption: number };
@@ -132,6 +134,7 @@ export interface Plan extends Drawing {
   pollution: number;
   fuel: Flow[];
   warnings: string[];
+  inserter: string | null;
 }
 
 export interface Entry {
