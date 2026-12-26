@@ -310,6 +310,7 @@ pub fn find_one(db: &Db, kind: Kind, query: &str) -> Result<String> {
             Kind::Machine => tr!("no machine \"{query}\"", query = query),
             Kind::Module => tr!("no module \"{query}\"", query = query),
             Kind::Belt => tr!("no belt \"{query}\"", query = query),
+            Kind::Inserter => tr!("no inserter \"{query}\"", query = query),
         })
     })
 }

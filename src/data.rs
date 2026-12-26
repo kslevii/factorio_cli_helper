@@ -16,6 +16,8 @@ pub struct Db {
     pub modules: BTreeMap<String, Module>,
     pub beacons: BTreeMap<String, Beacon>,
     pub belts: BTreeMap<String, Belt>,
+    // No serde default on purpose, like in `translations`.
+    pub inserters: BTreeMap<String, Inserter>,
     pub qualities: BTreeMap<String, Quality>,
     // No serde default on purpose: an old cache must be rejected, not loaded without titles.
     pub translations: BTreeMap<Lang, Titles>,
@@ -130,6 +132,16 @@ pub struct Belt {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Inserter {
+    pub title: String,
+    pub swing: f64,
+    pub hand: u32,
+    pub max_hand: u32,
+    pub bulk: bool,
+    pub belt_stack: u32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Quality {
     pub title: String,
     pub level: u32,
@@ -144,6 +156,7 @@ pub enum Kind {
     Machine,
     Module,
     Belt,
+    Inserter,
 }
 
 impl Kind {
@@ -154,6 +167,7 @@ impl Kind {
             Kind::Machine => "machines",
             Kind::Module => "modules",
             Kind::Belt => "belts",
+            Kind::Inserter => "inserters",
         }
     }
 }
@@ -200,7 +214,37 @@ impl Db {
                 db.belts.insert(name.clone(), Belt { title: names.entity(name), speed });
             }
         }
+        db.read_inserters(dump, &names);
         Ok(db)
+    }
+
+    fn read_inserters(&mut self, dump: &Value, names: &Names) {
+        let research = |kind: &str| -> u32 {
+            let effects = protos(dump, "technology").flat_map(|(_, p)| list(&p["effects"]));
+            effects.filter(|e| e["type"] == kind).map(|e| num(&e["modifier"], 0.0) as u32).sum()
+        };
+        let (normal, bulk) = (research("inserter-stack-size-bonus"), research("bulk-inserter-capacity-bonus"));
+        for (name, p) in protos(dump, "inserter") {
+            let turn = num(&p["rotation_speed"], 0.0);
+            if hidden(p) || turn <= 0.0 {
+                continue;
+            }
+            let is_bulk = p["bulk"] == true;
+            let own = 1 + num(&p["stack_size_bonus"], 0.0) as u32;
+            self.inserters.insert(
+                name.clone(),
+                Inserter {
+                    title: names.entity(name),
+                    // Half a turn there and half a turn back. The engine skips the last tick of each, measured.
+                    swing: 2.0 * ((0.5 / turn - 1e-9).ceil() - 1.0).max(1.0),
+                    // The technology that unlocks bulk inserters gives them +1 as well.
+                    hand: own + is_bulk as u32,
+                    max_hand: own + if is_bulk { bulk.max(1) } else { normal },
+                    bulk: is_bulk,
+                    belt_stack: num(&p["max_belt_stack_size"], 1.0) as u32,
+                },
+            );
+        }
     }
 
     fn read_items(&mut self, dump: &Value, names: &Names) {
@@ -477,6 +521,7 @@ impl Db {
         all.extend(self.modules.iter_mut().map(|(name, x)| ("modules", name, &mut x.title)));
         all.extend(self.beacons.iter_mut().map(|(name, x)| ("beacons", name, &mut x.title)));
         all.extend(self.belts.iter_mut().map(|(name, x)| ("belts", name, &mut x.title)));
+        all.extend(self.inserters.iter_mut().map(|(name, x)| ("inserters", name, &mut x.title)));
         all.extend(self.qualities.iter_mut().map(|(name, x)| ("qualities", name, &mut x.title)));
         all
     }
@@ -526,6 +571,7 @@ impl Db {
             Kind::Machine => self.machines.iter().map(|(n, x)| (n.as_str(), x.title.as_str())).collect(),
             Kind::Module => self.modules.iter().map(|(n, x)| (n.as_str(), x.title.as_str())).collect(),
             Kind::Belt => self.belts.iter().map(|(n, x)| (n.as_str(), x.title.as_str())).collect(),
+            Kind::Inserter => self.inserters.iter().map(|(n, x)| (n.as_str(), x.title.as_str())).collect(),
         };
         let others: Vec<_> = self.translations.values().filter_map(|t| t.get(kind.table())).collect();
         let query = normalize(query);

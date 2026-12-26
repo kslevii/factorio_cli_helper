@@ -1,7 +1,9 @@
 mod common;
 use common::{close, db, setup, stack};
+use fac::cache;
 use fac::calc::{BeaconSet, ModuleStack, Setup, beacon_module_allowed, module_allowed, rates};
 use fac::data::Machine;
+use fac::inserter;
 use serde_json::Value;
 
 fn stacks(value: &Value) -> Vec<ModuleStack> {
@@ -111,5 +113,26 @@ fn pollution_matches_engine() {
         setup.quality = case["quality"].as_str().unwrap().into();
         let got = rates(&db, &recipe, &setup, 0.0).pollution * number("fuel_emissions");
         close(got, number("per_minute"), 1e-3, &format!("pollution, {case}"));
+    }
+}
+
+#[test]
+fn inserters_match_engine_measurements() {
+    let db = cache::built_in(true);
+    let cases: Vec<Value> = serde_json::from_str(include_str!("fixtures/inserters_2_1_28.json")).unwrap();
+    assert_eq!(cases.len(), 564);
+    for case in &cases {
+        let text = |key: &str| case[key].as_str().unwrap();
+        let number = |key: &str| case[key].as_u64().unwrap() as u32;
+        let (hand, from, to) = (number("hand"), text("from"), text("to"));
+        let inserter = &db.inserters[text("inserter")];
+        let belt = [from, to].into_iter().find_map(|name| db.belts.get(name)).map_or(15.0, |b| b.speed);
+        let speed = inserter::speed(inserter, hand, belt, number("stack"));
+        let (got, tolerance) = match (from, to) {
+            ("chest", "chest") => (60.0 * hand as f64 / inserter.swing, 0.005),
+            ("chest", _) => (speed.to_belt, 0.03),
+            _ => (speed.from_belt, 0.13),
+        };
+        close(got / case["rate"].as_f64().unwrap(), 1.0, tolerance, &case.to_string());
     }
 }

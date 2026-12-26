@@ -129,6 +129,7 @@
   "no belt \"{query}\"": "не нашёл конвейер \"{query}\"",
   "No connection to fac. Check that fac web is still running.": "Нет связи с fac. Проверьте, что fac web ещё запущен.",
   "no Factorio at {path} (setting factorio)": "по пути {path} нет Factorio (настройка factorio)",
+  "no inserter \"{query}\"": "не нашёл манипулятор \"{query}\"",
   "no item \"{query}\"": "не нашёл предмет \"{query}\"",
   "no machine \"{query}\"": "не нашёл машину \"{query}\"",
   "no module \"{query}\"": "не нашёл модуль \"{query}\"",

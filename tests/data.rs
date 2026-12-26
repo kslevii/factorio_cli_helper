@@ -85,7 +85,16 @@ fn dump() -> Value {
         "beacon": {"beacon": {"module_slots": 2, "energy_usage": "480kW", "distribution_effectivity": 1.5,
             "distribution_effectivity_bonus_per_quality_level": 0.2, "beacon_counter": "same_type",
             "profile": [1, 0.7], "allowed_effects": ["speed"]}},
-        "transport-belt": {"transport-belt": {"speed": 0.03125}}
+        "transport-belt": {"transport-belt": {"speed": 0.03125}},
+        "inserter": {
+            "inserter": {"rotation_speed": 0.014},
+            "stack-inserter": {"rotation_speed": 0.04, "bulk": true, "stack_size_bonus": 4, "max_belt_stack_size": 4}
+        },
+        "technology": {
+            "bulk-inserter": {"effects": [{"type": "unlock-recipe"}, {"type": "bulk-inserter-capacity-bonus", "modifier": 1}]},
+            "inserter-capacity-bonus-2": {"effects": [{"type": "inserter-stack-size-bonus", "modifier": 1},
+                {"type": "bulk-inserter-capacity-bonus", "modifier": 2}]}
+        }
     })
 }
 
@@ -182,6 +191,18 @@ fn reads_fuel_in_both_forms() {
     close(db.items["coal"].fuel_value, 4e6);
     assert_eq!(db.items["coal"].fuel_categories, ["chemical"]);
     assert_eq!(db.items["wood"].fuel_categories, ["chemical"]);
+}
+
+#[test]
+fn reads_inserters_and_their_research() {
+    let db = db("inserters");
+    let read = |name: &str| {
+        let i = &db.inserters[name];
+        (i.swing, i.hand, i.max_hand, i.belt_stack)
+    };
+    assert_eq!(read("inserter"), (70.0, 1, 2, 1));
+    assert_eq!(read("stack-inserter"), (24.0, 6, 8, 4));
+
 }
 
 #[test]

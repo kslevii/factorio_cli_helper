@@ -5,6 +5,7 @@ pub mod data;
 pub mod game;
 pub mod graph;
 pub mod i18n;
+pub mod inserter;
 pub mod report;
 pub mod save;
 pub mod solve;
