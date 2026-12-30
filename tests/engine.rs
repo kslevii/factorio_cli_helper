@@ -2,7 +2,7 @@ mod common;
 use common::{close, db, setup, stack};
 use fac::cache;
 use fac::calc::{BeaconSet, ModuleStack, Setup, beacon_module_allowed, module_allowed, rates};
-use fac::data::Machine;
+use fac::data::{Energy, Machine};
 use fac::inserter;
 use serde_json::Value;
 
@@ -135,4 +135,48 @@ fn inserters_match_engine_measurements() {
         };
         close(got / case["rate"].as_f64().unwrap(), 1.0, tolerance, &case.to_string());
     }
+}
+
+#[test]
+fn power_matches_engine_measurements() {
+    let db = cache::built_in(true);
+    let measured: Value = serde_json::from_str(include_str!("fixtures/power_2_1_28.json")).unwrap();
+    let run = |recipe: &str, quality: &str| {
+        let machine = db.machines_for(recipe)[0].clone();
+        let setup = Setup { machine: machine.clone(), quality: quality.into(), modules: vec![], beacons: vec![] };
+        let rates = rates(&db, &db.recipes[recipe], &setup, 0.0);
+        let fuel = match &db.machines[&machine].energy {
+            Energy::Burner { effectivity, .. } => rates.power / effectivity / 1e6,
+            _ => {
+                let burnt = db.recipes[recipe].inputs.iter().map(|i| i.amount * db.items[&i.item].fuel_value).sum::<f64>();
+                burnt * rates.crafts_per_sec / 1e6
+            }
+        };
+        let made = db.recipes[recipe].outputs[0].amount * rates.crafts_per_sec;
+        (db.recipes[recipe].outputs[0].item.clone(), made, fuel, rates.pollution)
+    };
+    let with_neighbours = |machine: &str, n: u64| if n > 0 { format!("power:{machine}:{n}") } else { format!("power:{machine}") };
+
+    let cases = measured["machines"].as_array().unwrap();
+    assert_eq!(cases.len(), 40);
+    for case in cases {
+        let (machine, quality) = (case["machine"].as_str().unwrap(), case["quality"].as_str().unwrap());
+        let (item, made, fuel, _) = run(&with_neighbours(machine, case["neighbours"].as_u64().unwrap_or(0)), quality);
+        assert_eq!(item, case["item"].as_str().unwrap());
+        close(made / case["rate"].as_f64().unwrap(), 1.0, 1e-4, &format!("made, {case}"));
+        if let Some(want) = case["fuel"].as_f64() {
+            close(fuel / want, 1.0, 1e-4, &format!("fuel, {case}"));
+        }
+    }
+    for (quality, want) in measured["heat_of_six_reactors"].as_object().unwrap() {
+        let heat = |n| run(&with_neighbours("nuclear-reactor", n), quality).1;
+        close((4.0 * heat(2) + 2.0 * heat(3)) / want.as_f64().unwrap(), 1.0, 1e-4, quality);
+    }
+    for (machine, want) in measured["pollution_of_five_qualities"].as_object().unwrap() {
+        let all: f64 = db.qualities.keys().map(|q| run(&with_neighbours(machine, 0), q).3).sum();
+        close(all / want.as_f64().unwrap(), 1.0, 1e-4, machine);
+    }
+    let boiler = &db.recipes["power:boiler"];
+    let steam_from_water = boiler.outputs[0].amount / boiler.inputs[0].amount;
+    close(measured["steam"].as_f64().unwrap() / measured["water"].as_f64().unwrap(), steam_from_water, 1e-3, "steam from water");
 }

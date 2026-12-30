@@ -95,6 +95,9 @@ export function toast(text: string, ok = false): void {
   const el = byId("toast");
   el.textContent = text;
   el.className = ok ? "show ok" : "show";
+  // An open dialog covers everything that was shown before it.
+  el.hidePopover();
+  el.showPopover();
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => { el.className = ""; }, ok ? 2500 : 6000);
 }
@@ -130,6 +133,8 @@ export function parseNumber(text: string): number {
 }
 
 export const db = () => data.db;
+export const isPower = (item: string): boolean => !!db().items[item]?.power;
+export const itemRate = (item: string, rate: number): string => (isPower(item) ? watts(rate * 1e6) : perSecond(rate));
 export function title(name: string): string {
   const { items, recipes, machines, modules, belts, beacons } = db();
   for (const table of [items, recipes, machines, modules, belts, beacons]) {
@@ -145,15 +150,22 @@ export function image(path: string, name: string): HTMLImageElement {
   img.addEventListener("error", () => img.replaceWith(h("span", { class: "icon none" }, label)), { once: true });
   return img;
 }
-export const itemKind = (name: string): string => `${db().items[name]?.fluid ? "fluid" : "item"}/${name}`;
+// The game has no pictures for "steam:500" and "power:nuclear-reactor:2", they get the usual one with the number on it.
+const NUMBER = /:(\d+)$/;
+export const base = (name: string): string => name.replace(NUMBER, "");
+export function numbered(icon: HTMLElement, name: string): HTMLElement {
+  const number = name.match(NUMBER)?.[1];
+  return number ? h("span", { class: "numbered" }, icon, h("span", { class: "number" }, number)) : icon;
+}
+export const itemKind = (name: string): string => `${db().items[name]?.fluid ? "fluid" : "item"}/${base(name)}`;
 export const itemPath = (name: string): string => `/icons/${itemKind(name)}.png`;
-export const itemIcon = (name: string): HTMLImageElement => image(itemKind(name), name);
+export const itemIcon = (name: string): HTMLElement => numbered(image(itemKind(name), name), name);
 export const machineIcon = (name: string): HTMLImageElement => image(`entity/${name}`, name);
-export function recipeIcon(name: string): HTMLImageElement {
+export function recipeIcon(name: string): HTMLElement {
   const recipe = db().recipes[name];
   return recipe && recipe.kind !== "Craft" && recipe.outputs[0]
-    ? itemIcon(recipe.outputs[0].item)
-    : image(`recipe/${name}`, name);
+    ? numbered(itemIcon(recipe.outputs[0].item), name)
+    : numbered(image(`recipe/${base(name)}`, name), name);
 }
 export function qualityIcon(quality?: string): Child {
   if (!quality || quality === "normal") return null;
@@ -164,5 +176,5 @@ export function qualityIcon(quality?: string): Child {
 }
 
 export function slot(icon: Child, { count = 1, quality, label }: { count?: number; quality?: string; label?: string } = {}): HTMLElement {
-  return h("span", { class: "slot", title: label }, icon, qualityIcon(quality), count > 1 ? h("span", { class: "badge" }, count) : null);
+  return h("span", { class: "slot", title: label }, icon, qualityIcon(quality), count > 1 ? h("span", { class: "badge" }, Number.isInteger(count) ? count : num(count)) : null);
 }

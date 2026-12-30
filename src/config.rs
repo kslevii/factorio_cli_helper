@@ -1,5 +1,5 @@
 use crate::calc::{self, BeaconSet, ModuleStack, Setup};
-use crate::data::{Db, Inserter, Kind, Recipe, RecipeKind};
+use crate::data::{Db, Inserter, Item, Kind, Recipe, RecipeKind};
 use crate::i18n::tr;
 use crate::inserter;
 use crate::save::Bonuses;
@@ -112,12 +112,13 @@ impl Config {
         (inserter.hand - inserter.bulk as u32 + bonus).clamp(inserter.hand, inserter.max_hand)
     }
 
-    pub fn default_amount(&self, fluid: bool) -> Amount {
+    pub fn default_amount(&self, item: &Item) -> Amount {
         match self.unit {
             Unit::Machine => Amount::Machines(1.0),
-            Unit::Minute if fluid => Amount::PerMinute(6000.0),
+            _ if item.power => Amount::Megawatts(10.0),
+            Unit::Minute if item.fluid => Amount::PerMinute(6000.0),
             Unit::Minute => Amount::PerMinute(60.0),
-            _ if fluid => Amount::PerSecond(100.0),
+            _ if item.fluid => Amount::PerSecond(100.0),
             Unit::Second => Amount::PerSecond(1.0),
             Unit::Belt => Amount::Belts(1.0),
         }
@@ -131,7 +132,8 @@ impl Config {
     }
 
     pub fn is_raw(&self, db: &Db, item: &str) -> bool {
-        self.recipe_for(db, item).is_none_or(|r| db.recipes[&r].kind != RecipeKind::Craft)
+        let kind = self.recipe_for(db, item).map(|r| db.recipes[&r].kind);
+        matches!(kind, None | Some(RecipeKind::Mining | RecipeKind::Pump))
     }
 
     pub fn machine_for(&self, db: &Db, recipe: &str) -> Option<String> {
@@ -169,7 +171,7 @@ impl Config {
             // Only the expansion has research that raises the productivity of a recipe.
             RecipeKind::Craft if !self.space_age => 0.0,
             RecipeKind::Craft => self.research.recipes.get(recipe_name).copied().unwrap_or(0.0),
-            RecipeKind::Pump => 0.0,
+            RecipeKind::Pump | RecipeKind::Power => 0.0,
         }
     }
 

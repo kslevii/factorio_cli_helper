@@ -1,4 +1,4 @@
-import { db, h, image, itemIcon, itemKind, itemPath, num, perSecond, share, short, slot, svg, title, tr } from "./core.js";
+import { base, db, h, image, isPower, itemIcon, itemKind, itemPath, itemRate, num, share, short, slot, svg, title, tr } from "./core.js";
 import type { Child } from "./core.js";
 import type { Drawing, GraphLink, GraphNode } from "./types.js";
 
@@ -207,7 +207,9 @@ function iconColor(item: string): Promise<string | null> {
 const BOX = { w: 92, h: 52, gap: 96, wide: 150 };
 const BAR = { w: 12, gap: 150, label: 104 };
 
-const goalName = (plan: Drawing): string => (plan.whole ? tr("Left over") : tr("Goal"));
+// Nothing in the diagram takes electricity, so it cannot be told how much of it is left.
+const isLeft = (plan: Drawing, item: string): boolean => !!plan.whole && item !== "electricity";
+const goalName = (plan: Drawing, item: string): string => (isLeft(plan, item) ? tr("Left over") : tr("Goal"));
 const importName = (plan: Drawing): string => (plan.whole ? tr("Unknown") : tr("Imports"));
 const importWord = (plan: Drawing): string => (plan.whole ? tr("unknown") : tr("import"));
 
@@ -232,17 +234,17 @@ function describe(plan: Drawing): NodeInfo[] {
       const recipe = db().recipes[line.recipe];
       const main = recipe.outputs[0].item;
       const single = recipe.outputs.length === 1;
-      const icon = recipe.kind === "Craft" && !single ? { path: `recipe/${line.recipe}`, name: line.recipe } : itemImage(main);
+      const icon = recipe.kind === "Craft" && !single ? { path: `recipe/${base(line.recipe)}`, name: line.recipe } : itemImage(main);
       const details = [tr("{machine} x{build} (exactly {exact})", { machine: title(line.setup.machine), build: line.build, exact: num(line.machines) })];
       if (line.shops) details.push(tr("Workshops: {list}", { list: line.shops.map(([name, n]) => `${name} ${n}`).join(", ") }));
       return { kind: "line", item: main, icon, machine: { path: `entity/${line.setup.machine}`, name: line.setup.machine }, name: recipe.title,
-        text: num(line.build), rate: single ? perSecond(sumMade(plan.graph.links.filter((l) => l.from === v))) : undefined,
+        text: num(line.build), rate: single ? itemRate(main, sumMade(plan.graph.links.filter((l) => l.from === v))) : undefined,
         word: tr("machines: {n}", { n: num(line.build) }), label: `${recipe.title}: ${details.join(". ")}`, details };
     }
-    const what = { import: importName(plan), goal: goalName(plan), surplus: tr("Surplus"), missing: tr("Missing") }[node.kind];
-    const rate = perSecond(node.rate);
+    const what = { import: importName(plan), goal: goalName(plan, node.item), surplus: tr("Surplus"), missing: tr("Missing") }[node.kind];
+    const rate = itemRate(node.item, node.rate);
     return { kind: node.kind, item: node.item, icon: itemImage(node.item), name: title(node.item), text: rate, rate,
-      word: { import: importWord(plan), goal: goalName(plan).toLowerCase(), surplus: tr("surplus"), missing: tr("missing") }[node.kind],
+      word: { import: importWord(plan), goal: goalName(plan, node.item).toLowerCase(), surplus: tr("surplus"), missing: tr("missing") }[node.kind],
       label: `${what}: ${title(node.item)}, ${rate}`, details: [] };
   });
 }
@@ -256,18 +258,19 @@ function nodeCard(plan: Drawing, info: NodeInfo[], v: number, close: (e: MouseEv
     const icon = maker ?? other.icon;
     return h("li", { class: `pair of-${other.kind}`, title: other.label }, image(icon.path, icon.name),
       other.kind === "line" ? h("span", { class: "name" }, maker ? title(maker.name) : other.name) : h("span", { class: "name word" }, other.word),
-      h("span", {}, perSecond(l.rate)), h("span", { class: "part sub" }, end === "to" && share(l.share)));
+      h("span", {}, itemRate(l.item, l.rate)), h("span", { class: "part sub" }, end === "to" && share(l.share)));
   }));
   const block = (heading: string, list: GraphLink[], end: "from" | "to"): Child => {
     if (!list.length) return null;
     if (node.kind !== "line") return [h("h3", {}, heading), ends(list, end)];
     const items = [...new Set(list.map((l) => l.item))].map((item) => list.filter((l) => l.item === item)).sort((a, b) => sumRates(b) - sumRates(a));
     return [h("h3", {}, heading), items.map((same) => {
+      const { item } = same[0];
       const lacks = end === "to" && sumMissing(same) > 0;
-      const all = links.filter((l) => l.item === same[0].item);
+      const all = links.filter((l) => l.item === item);
       return [
-        h("div", { class: "pair item" }, itemIcon(same[0].item), h("span", { class: "name" }, title(same[0].item)), h("b", {}, perSecond(lacks ? sumMade(same) : sumRates(same)))),
-        lacks && h("p", { class: "lack" }, tr("Needed {needed}, made {made}", { needed: perSecond(sumRates(all)), made: perSecond(sumMade(all)) })),
+        h("div", { class: "pair item" }, itemIcon(item), h("span", { class: "name" }, title(item)), h("b", {}, itemRate(item, lacks ? sumMade(same) : sumRates(same)))),
+        lacks && h("p", { class: "lack" }, tr("Needed {needed}, made {made}", { needed: itemRate(item, sumRates(all)), made: itemRate(item, sumMade(all)) })),
         ends(same, end)];
     })];
   };
@@ -286,7 +289,7 @@ function summary(plan: Drawing): HTMLElement {
     const found = new Map(plan.graph.nodes.flatMap((n) => (n.kind === kind ? [[n.item, n.rate]] : [])));
     if (kind === "missing") for (const l of plan.graph.links) if (l.missing) found.set(l.item, (found.get(l.item) ?? 0) + l.missing);
     return h("div", { class: `row of-${kind}` }, found.size
-      ? [h("span", { class: "word" }, name), [...found].sort((a, b) => b[1] - a[1]).map(([item, rate]) => h("span", { class: "part" }, itemIcon(item), title(item), h("b", {}, perSecond(rate))))]
+      ? [h("span", { class: "word" }, name), [...found].sort((a, b) => b[1] - a[1]).map(([item, rate]) => h("span", { class: "part" }, itemIcon(item), title(item), h("b", {}, itemRate(item, rate))))]
       : h("span", { class: "sub" }, nothing));
   };
   return h("div", { class: "summary" },
@@ -343,7 +346,8 @@ export function flowView(plan: Drawing, sankey: boolean, bare: boolean): Child {
   const at = ports(plan, box, width, sankey);
   const y = (v: number) => v + pad;
   const total = { w: x(box.columns - 1) + w + pad + (sankey ? BAR.label : 0), h: box.height + 2 * pad };
-  const color = (item: string) => `var(--c-${item}, #a39c90)`;
+  const variable = (item: string) => `--c-${item.replace(":", "-")}`;
+  const color = (item: string) => `var(${variable(item)}, #a39c90)`;
 
   const paths = links.map((link, i) => {
     const { a, b, back } = box.edges[i];
@@ -360,7 +364,7 @@ export function flowView(plan: Drawing, sankey: boolean, bare: boolean): Child {
     const d = sankey
       ? `M${line(points, -width[i] / 2)}L${line(points.slice().reverse(), width[i] / 2)}Z`
       : `M${line(points, 0)}`;
-    const text = `${title(link.item)}: ${perSecond(link.rate)}, ${share(link.share)}. ${info[link.from].label} → ${info[link.to].label}`;
+    const text = `${title(link.item)}: ${itemRate(link.item, link.rate)}, ${share(link.share)}. ${info[link.from].label} → ${info[link.to].label}`;
     const [tx, ty, way] = back ? [start[0] - 7, start[1], 1] : [end[0] + 7, end[1], -1];
     return svg("g", { class: "link", "data-from": link.from, "data-to": link.to },
       svg("title", {}, text),
@@ -368,7 +372,7 @@ export function flowView(plan: Drawing, sankey: boolean, bare: boolean): Child {
       !sankey && [
         svg("path", { d: `M${tx},${ty}l${way * 9},-5v10z`, fill: color(link.item) }),
         svg("text", { x: tx + way * 12, y: ty - 4, "text-anchor": back ? "start" : "end" },
-          perSecond(link.rate), link.share < 0.995 && svg("tspan", { class: "share", dx: 4 }, share(link.share))),
+          itemRate(link.item, link.rate), link.share < 0.995 && svg("tspan", { class: "share", dx: 4 }, share(link.share))),
       ]);
   });
 
@@ -437,18 +441,21 @@ export function flowView(plan: Drawing, sankey: boolean, bare: boolean): Child {
         : [nodeIcon(n.icon, left + 8, mid - 18, 36),
            n.machine
              ? [nodeIcon(n.machine, left + 55, mid - 21, 22), svg("text", { x: left + 66, y: mid + 18, "text-anchor": "middle" }, n.text)]
-             : svg("text", { x: left + 67, y: mid + 5, "text-anchor": "middle", class: n.text.length > 6 ? "long" : null }, n.text)]);
+             // Power is wider than a rate, so its unit goes under the number.
+             : n.text.split(" ").map((text, i, all) =>
+                 svg("text", { x: left + 67, y: mid + (all.length > 1 ? 2 + i * 15 : 5), "text-anchor": "middle", class: i || text.length > 6 ? "long" : null }, text))]);
   });
   picture.append(...paths, ...boxes);
   for (const item of new Set([...links.map((l) => l.item), ...info.map((n) => n.item)])) {
-    iconColor(item).then((c) => { if (c) picture.style.setProperty(`--c-${item}`, c); });
+    iconColor(item).then((c) => { if (c) picture.style.setProperty(variable(item), c); });
   }
 
   new ResizeObserver(place).observe(picture);
   const scroll = h("div", { class: "scroll" }, canvas);
   if (bare) return h("section", { class: "panel" }, scroll);
   const shown = new Set(info.map((n) => n.kind));
-  const kinds = [["line", tr("machine")], ["import", importWord(plan)], ["goal", goalName(plan).toLowerCase()], ["surplus", tr("surplus")], ["missing", tr("missing")]] as const;
+  const goals = [...new Set(info.flatMap((n) => (n.kind === "goal" ? [n.word] : [])))].join(", ");
+  const kinds = [["line", tr("machine")], ["import", importWord(plan)], ["goal", goals], ["surplus", tr("surplus")], ["missing", tr("missing")]] as const;
   const legend = kinds.filter(([k]) => shown.has(k) && !(sankey && (k === "line" || k === "import")));
   return [
     h("section", { class: "panel" },
@@ -457,14 +464,15 @@ export function flowView(plan: Drawing, sankey: boolean, bare: boolean): Child {
       h("p", { class: sankey ? "legend bars sub" : "legend sub" }, legend.map(([k, text]) => h("span", { class: "key-" + k }, text)),
         sankey && h("span", { class: "hint" }, tr("other nodes have the color of the item")),
         h("span", { class: "hint" }, sankey ? tr("The width of a band is items per second, fluids are drawn 10 times thinner.") : tr("The percentage is the share of the item that follows the arrow.")),
+        sankey && links.some((l) => isPower(l.item)) && h("span", { class: "hint" }, tr("1 MW is as wide as 1 item per second.")),
         h("span", { class: "hint" }, tr("Click a node to see what it takes and gives.")))),
     splitTable(plan, info),
   ];
 }
 
 function splitTable(plan: Drawing, info: NodeInfo[]): Child {
-  const shareText = (kind: NodeInfo["kind"], part: string) => (kind === "surplus" ? tr("{part} to surplus", { part })
-    : kind !== "goal" ? part : plan.whole ? tr("{part} left over", { part }) : tr("{part} to the goal", { part }));
+  const shareText = ({ kind, item }: NodeInfo, part: string) => (kind === "surplus" ? tr("{part} to surplus", { part })
+    : kind !== "goal" ? part : isLeft(plan, item) ? tr("{part} left over", { part }) : tr("{part} to the goal", { part }));
   const items = new Map<string, Map<number, { rate: number; share: number }>>();
   for (const l of plan.graph.links) {
     const to = items.get(l.item) ?? new Map<number, { rate: number; share: number }>();
@@ -480,8 +488,8 @@ function splitTable(plan: Drawing, info: NodeInfo[]): Child {
     h("thead", {}, h("tr", {}, h("th", {}, tr("Item")), h("th", { class: "num" }, tr("Per second")), h("th", {}, tr("Goes to")))),
     h("tbody", {}, rows.map((r) => h("tr", {},
       h("td", {}, h("div", { class: "pair small" }, slot(itemIcon(r.item)), title(r.item))),
-      h("td", { class: "num" }, num(r.total)),
+      h("td", { class: "num" }, isPower(r.item) ? itemRate(r.item, r.total) : num(r.total)),
       h("td", {}, h("div", { class: "row small" }, r.to.map(([v, t]) =>
-        h("span", { class: "part", title: tr("{node}. Takes {rate}", { node: info[v].label, rate: perSecond(t.rate) }) },
-          Object.assign(image(info[v].icon.path, info[v].icon.name), { alt: info[v].label }), shareText(info[v].kind, share(t.share))))))))))));
+        h("span", { class: "part", title: tr("{node}. Takes {rate}", { node: info[v].label, rate: itemRate(r.item, t.rate) }) },
+          Object.assign(image(info[v].icon.path, info[v].icon.name), { alt: info[v].label }), shareText(info[v], share(t.share))))))))))));
 }

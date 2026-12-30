@@ -1,7 +1,7 @@
 use super::app::{App, Focus, Message, Screen};
 use super::modal::{Modal, Picker, Prompt};
 use crate::config::{beacons_label, modules_label};
-use crate::report::{belts, machine_label, num, percent, watts};
+use crate::report::{self, belts, machine_label, num, percent, watts};
 use crate::solve::{Flow, LinePlan, Plan};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -181,8 +181,8 @@ impl App {
             .iter()
             .map(|g| {
                 let label = g.amount.label();
-                let rate = plan.outputs.iter().find(|f| f.item == g.item).map(|f| f.rate);
-                let exact = rate.map(|r| format!("{}/s", num(r))).filter(|r| *r != label);
+                let rate = plan.outputs.iter().find(|f| f.item == g.item);
+                let exact = rate.map(|f| report::rate(&self.db, f)).filter(|r| *r != label);
                 let value = match exact {
                     Some(rate) => format!("{label} = {rate}"),
                     None => label,
@@ -237,7 +237,7 @@ impl App {
         let output = if wide {
             need("Output/s", 40, |c| &c.output)
         } else {
-            need("Output/s", 8, |c| &c.rate)
+            need("Output/s", 9, |c| &c.rate)
         };
         let numbers = [build, exact, modules, beacons, output];
         let gaps = 1 + numbers.iter().filter(|w| **w > 0).count();
@@ -299,16 +299,13 @@ impl App {
             return LineCells { recipe: title, machine: "no machine".into(), ..Default::default() };
         };
         let main = self.main_output(l);
-        let rate = main.map(|f| num(f.rate)).unwrap_or_default();
+        let rate = main.map(|f| report::amount(&self.db, f)).unwrap_or_default();
         let output = l
             .outputs
             .iter()
             .map(|f| {
-                if l.outputs.len() == 1 {
-                    num(f.rate)
-                } else {
-                    format!("{} {}", num(f.rate), self.db.title(&f.item))
-                }
+                let amount = report::amount(&self.db, f);
+                if l.outputs.len() == 1 { amount } else { format!("{amount} {}", self.db.title(&f.item)) }
             })
             .collect::<Vec<_>>()
             .join(", ");
@@ -365,7 +362,7 @@ impl App {
 
     fn flow_widths(&self, a: &[Flow], b: &[Flow], width: usize) -> [usize; 3] {
         let flows = || a.iter().chain(b);
-        let rate = flows().map(|f| num(f.rate).width()).max().unwrap_or(0);
+        let rate = flows().map(|f| report::amount(&self.db, f).width()).max().unwrap_or(0);
         let belt = flows().map(|f| belts(&self.db, &self.config, f).width()).max().unwrap_or(0);
         [width.saturating_sub(rate + belt + 3), rate + 1, belt]
     }
@@ -374,7 +371,7 @@ impl App {
         let style = style.map_or(Style::new(), |c| Style::new().fg(c));
         Row::new(vec![
             Cell::from(fit(&self.db.title(&flow.item), widths[0])).style(style),
-            Cell::from(right(&num(flow.rate), widths[1])),
+            Cell::from(right(&report::amount(&self.db, flow), widths[1])),
             Cell::from(right(&belts(&self.db, &self.config, flow), widths[2])),
         ])
     }
@@ -425,6 +422,9 @@ impl App {
             let beacons = plan.lines.iter().any(|l| !l.setup.beacons.is_empty());
             let note = if beacons { " without beacons" } else { "" };
             parts.push(format!("Electricity: {}{note}", watts(plan.electricity)));
+        }
+        if plan.electricity_made > 0.0 {
+            parts.push(format!("Electricity made: {}", watts(plan.electricity_made)));
         }
         if !plan.fuel.is_empty() {
             let fuel: Vec<String> = plan
@@ -666,6 +666,7 @@ Goals
   15/s  900/m  pieces per second or per minute
   1b           full belts
   10x          output of ten machines
+  40MW         power, for electricity and heat
 
 Recipes
   Enter        menu with all actions

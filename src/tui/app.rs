@@ -4,7 +4,7 @@ use crate::cache;
 use crate::calc::{self, BeaconSet, ModuleStack};
 use crate::config::{ANY, Config, beacons_label, modules_label, parse_beacons, parse_modules};
 use crate::data::{Db, Kind};
-use crate::report::{num, percent, watts};
+use crate::report::{is_power, num, percent, watts};
 use crate::solve::{self, Plan};
 use crate::workshop::{self, Amount, Goal, Line, Workshop};
 use anyhow::{Context, Result, anyhow, bail};
@@ -356,7 +356,7 @@ impl App {
                 let (title, value) = (self.db.title(&goal.item), goal.amount.to_string());
                 self.modal = Some(Modal::Prompt(Prompt::new(
                     &title,
-                    AMOUNT_HINT,
+                    amount_hint(&self.db, &goal.item),
                     &value,
                     PromptFor::Goal(i),
                 )));
@@ -632,7 +632,10 @@ impl App {
         let Some(r) = self.db.recipes.get(name) else { return String::new() };
         let side = |list: Vec<(f64, &String)>| {
             list.iter()
-                .map(|(n, item)| format!("{} {}", num(*n), self.db.title(item)))
+                .map(|(n, item)| {
+                    let unit = if is_power(&self.db, item) { " MJ" } else { "" };
+                    format!("{}{unit} {}", num(*n), self.db.title(item))
+                })
                 .collect::<Vec<_>>()
                 .join(" + ")
         };
@@ -784,7 +787,7 @@ impl App {
                 let title = self.db.title(&item);
                 self.modal = Some(Modal::Prompt(Prompt::new(
                     &title,
-                    AMOUNT_HINT,
+                    amount_hint(&self.db, &item),
                     "",
                     PromptFor::NewShop { item },
                 )));
@@ -796,7 +799,7 @@ impl App {
                 let title = self.db.title(&item);
                 self.modal = Some(Modal::Prompt(Prompt::new(
                     &title,
-                    AMOUNT_HINT,
+                    amount_hint(&self.db, &item),
                     "",
                     PromptFor::NewGoal { item },
                 )));
@@ -1318,9 +1321,16 @@ impl App {
     }
 }
 
-const AMOUNT_HINT: &str = "15/s per second, 900/m per minute, 1b belt, 10x machines";
 const MODULES_HINT: &str = "p3 in all slots, 2p3,2s3 mixed, p3@rare with quality";
 const BEACONS_HINT: &str = "8s3: 8 beacons with speed module 3. Several sets: 4s3,4s2";
+
+fn amount_hint(db: &Db, item: &str) -> &'static str {
+    if is_power(db, item) {
+        "40MW megawatts, 900kW kilowatts, 10x machines"
+    } else {
+        "15/s per second, 900/m per minute, 1b belt, 10x machines"
+    }
+}
 
 fn fixed(choice: Choice, title: &str, detail: &str) -> Row {
     Row { choice, title: title.into(), detail: detail.into() }

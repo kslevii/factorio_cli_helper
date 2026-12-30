@@ -1,6 +1,6 @@
 use crate::calc::{self, Rates, Setup};
 use crate::config::Config;
-use crate::data::{Db, Energy, Item, Recipe, RecipeKind};
+use crate::data::{Db, ELECTRICITY, Energy, Item, Recipe, RecipeKind};
 use crate::i18n::tr;
 use crate::workshop::{Amount, Workshop};
 use std::cmp::Ordering;
@@ -19,6 +19,7 @@ pub struct Plan {
     pub outputs: Vec<Flow>,
     pub surplus: Vec<Flow>,
     pub electricity: f64,
+    pub electricity_made: f64,
     pub pollution: f64,
     pub fuel: Vec<Flow>,
     pub warnings: Vec<String>,
@@ -173,6 +174,7 @@ pub fn solve(db: &Db, config: &Config, workshop: &Workshop) -> Plan {
             _ => {}
         }
         plan.electricity += line.electricity;
+        plan.electricity_made += line.outputs.iter().filter(|f| f.item == ELECTRICITY).map(|f| f.rate * 1e6).sum::<f64>();
         plan.pollution += line.pollution;
     }
     plan.fuel = fuel.into_iter().map(|(item, rate)| Flow { item, rate }).collect();
@@ -221,7 +223,7 @@ fn goal_rates(
             plan.warnings.push(tr!("{item}: no recipe in the workshop makes it", item = db.title(&goal.item)));
         }
         let rate = match goal.amount {
-            Amount::PerSecond(x) => x,
+            Amount::PerSecond(x) | Amount::Megawatts(x) => x,
             Amount::PerMinute(x) => x / 60.0,
             Amount::Belts(n) => n * config.belt_rate(db),
             Amount::Machines(n) => maker.map_or(0.0, |a| n * a.rates.crafts_per_sec * a.net(&goal.item)),
@@ -266,7 +268,7 @@ fn optimize(db: &Db, active: &[Active], goals: &BTreeMap<String, f64>) -> (Vec<f
             .keys()
             .map(|item| {
                 let net = a.net(item);
-                if a.recipe.kind != RecipeKind::Craft && net > 0.0 {
+                if matches!(a.recipe.kind, RecipeKind::Mining | RecipeKind::Pump) && net > 0.0 {
                     net * raw_cost(item)
                 } else if net < 0.0 && inner.binary_search(item).is_err() {
                     -net * raw_cost(item)

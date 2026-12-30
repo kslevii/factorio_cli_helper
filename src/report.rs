@@ -27,6 +27,18 @@ pub fn watts(w: f64) -> String {
     }
 }
 
+pub fn is_power(db: &Db, item: &str) -> bool {
+    db.items.get(item).is_some_and(|i| i.power)
+}
+
+pub fn amount(db: &Db, flow: &Flow) -> String {
+    if is_power(db, &flow.item) { watts(flow.rate * 1e6) } else { num(flow.rate) }
+}
+
+pub fn rate(db: &Db, flow: &Flow) -> String {
+    amount(db, flow) + if is_power(db, &flow.item) { "" } else { "/s" }
+}
+
 pub fn percent(x: f64) -> String {
     format!("{}{}%", if x > 0.0 { "+" } else { "" }, num(x * 100.0))
 }
@@ -99,7 +111,7 @@ pub fn plan(db: &Db, config: &Config, workshop: &Workshop, plan: &Plan) -> Strin
                 row.push(beacons_label(&l.setup.beacons));
             }
             let made: Vec<String> =
-                l.outputs.iter().map(|f| format!("{} {}/s", db.title(&f.item), num(f.rate))).collect();
+                l.outputs.iter().map(|f| format!("{} {}", db.title(&f.item), rate(db, f))).collect();
             row.push(made.join(", "));
             row
         })
@@ -110,7 +122,7 @@ pub fn plan(db: &Db, config: &Config, workshop: &Workshop, plan: &Plan) -> Strin
         if !flows.is_empty() {
             let rows: Vec<Vec<String>> = flows
                 .iter()
-                .map(|f| vec![db.title(&f.item), num(f.rate), belts(db, config, f)])
+                .map(|f| vec![db.title(&f.item), amount(db, f), belts(db, config, f)])
                 .collect();
             out.push_str(&format!("\n{}", table(&[title, "per second", "belts"], &[false, true, true], &rows)));
         }
@@ -119,6 +131,9 @@ pub fn plan(db: &Db, config: &Config, workshop: &Workshop, plan: &Plan) -> Strin
     if plan.electricity > 0.0 {
         out.push_str(&format!("Electricity: {}", watts(plan.electricity)));
         out.push_str(if has_beacons { ", beacons not included\n" } else { "\n" });
+    }
+    if plan.electricity_made > 0.0 {
+        out.push_str(&format!("Electricity made: {}\n", watts(plan.electricity_made)));
     }
     for f in &plan.fuel {
         out.push_str(&format!("Fuel: {} {}/s\n", db.title(&f.item), num(f.rate)));
@@ -138,7 +153,7 @@ pub fn machine_label(db: &Db, setup: &Setup) -> String {
 }
 
 pub fn belts(db: &Db, config: &Config, flow: &Flow) -> String {
-    if db.items.get(&flow.item).is_some_and(|i| i.fluid) {
+    if db.items.get(&flow.item).is_some_and(|i| i.fluid || i.power) {
         return String::new();
     }
     num(flow.rate / config.belt_rate(db))

@@ -14,6 +14,8 @@ A workshop has three views: "Table", "Diagram" (who gives how much to whom and w
 
 The table shows how many full belts each item takes and how many inserters the machines need. The belt and the inserter are chosen in the settings. A click on the inserter in the table changes it for the whole workshop.
 
+Items are chosen from tabs and rows as in the crafting menu of the game, typing searches in all of them at once. "Add a recipe" adds any recipe to a workshop: cracking next to oil processing, a second way to make an item, another kind of a power plant. How much of it runs is decided by the calculation. This button is only on the page, the terminal calculates workshops with such recipes too.
+
 Workshops in the side panel are moved by dragging. The pencil next to a workshop changes its name and icon, until then the icon is the one of the first goal.
 
 The fuel of a workshop is changed by clicking it in the "Energy and pollution" panel. Until one is chosen, `fac set fuel` applies.
@@ -33,7 +35,7 @@ cargo install --path . --root ~/.local
 
 ## Recipes and icons
 
-The recipes with and without Space Age are built in. So are 130 icons, cut from the pictures on the [artwork page](https://www.factorio.com/game/artwork) of Factorio. Other items, Space Age included, show the first letters of their name.
+The recipes with and without Space Age are built in. So are 130 icons, cut from the pictures on the [artwork page](https://www.factorio.com/game/artwork) of Factorio. The pictures of electricity and heat are drawn for `fac`. Other items, Space Age included, show the first letters of their name.
 
 `fac sync` reads the recipes and all icons from the installed game, this takes about two minutes. It is needed for mods, for another version of the game and for the full set of icons. What it has read replaces the built-in data. To go back, delete `data.json`, `data-without-space-age.json` and `icons` in `~/.config/fac`.
 
@@ -49,6 +51,7 @@ fac                                   # the same in the terminal, help on ?
 fac iron plate 15/s                   # quick calculation
 fac electronic-circuit 1b --all       # the whole chain down to raw materials
 fac iron-plate 1b -m electric-furnace -M p3 -b 8s3
+fac electricity 40MW --all            # a power plant: steam engines, boilers, pumps, coal
 fac save                              # statistics of the newest save
 fac save gleba --use-bonuses          # another save, research bonuses go to the settings
 fac sync                              # read recipes and icons from the installed game
@@ -56,7 +59,7 @@ fac sync                              # read recipes and icons from the installe
 
 Items are found by prototype name and by their English or Russian title in the game.
 
-Amount: `15/s`, `900/m`, `1b` (belt), `10x` (machines). Without an amount it is `1/s`, `fac set unit` changes the unit.
+Amount: `15/s`, `900/m`, `1b` (belt), `10x` (machines), `40MW` (only electricity and heat, `kW` and `GW` are read too). Without an amount it is `1/s`, `100/s` for fluids and `10MW` for electricity and heat, `fac set unit` changes the unit.
 
 Modules: `p3` fills all slots, `2p3,2s3` splits them, `p3@legendary` sets the quality. Letters: s speed, p productivity, e efficiency, q quality.
 
@@ -96,6 +99,16 @@ Modules forbidden for a recipe are skipped. Files are stored in `~/.config/fac`,
 - Pollution is the machine's base value multiplied by its energy consumption and the pollution bonus of modules. 28 measurements from the game are in `tests/fixtures/pollution_2_1_28.json`. Spores of agricultural towers are not counted.
 - Furnace fuel is taken from the same workshop if it makes any, otherwise it is shown apart from the imports.
 - Oil and other fluid fields are calculated at a yield of 100%.
+
+## Electricity
+
+Electricity and heat are made like items, by steam engines with boilers, steam turbines with heat exchangers, nuclear reactors and heating towers.
+
+- `power:nuclear-reactor:2` is a reactor with two working neighbours, each of them adds 100% of heat. The number of neighbours, up to three, is chosen with the recipe. Four reactors in a square have two neighbours each.
+- What a workshop makes and what it uses are two numbers, nothing is subtracted: a plant of 40 MW with electric drills for its coal makes 40 MW and uses 1.8 MW.
+- Fuel cells are counted for the exact number of reactors. In the game a reactor burns its cell also when nobody takes the heat.
+- Quality multiplies the power, the fuel and the pollution of these buildings. `tests/engine.rs` compares all of them with measurements from game 2.1.28, they are in `tests/fixtures/power_2_1_28.json`.
+- There are no solar panels, accumulators, fusion, heat for machines on Aquilo and turbines on steam of 165 degrees.
 
 ## Saves
 

@@ -1,7 +1,7 @@
 use crate::cache;
 use crate::calc;
 use crate::config::{self, Config};
-use crate::data::Db;
+use crate::data::{Db, Item};
 use crate::game;
 use crate::graph::{Graph, Node, graph, total};
 use crate::i18n::{self, Lang, tr};
@@ -290,13 +290,14 @@ impl Page {
 
     fn state(&self) -> Result<Value> {
         let workshops: Vec<Value> = workshop::load_all()?.iter().map(|w| self.solved(w)).collect();
+        let amount = |fluid, power| self.config.default_amount(&Item { fluid, power, ..Default::default() });
         Ok(json!({
             "config": self.config,
             "problems": self.config.problems(self.db()),
             "belt_rate": self.config.belt_rate(self.db()),
             "inserters": inserter::speeds(self.db(), &self.config),
             "hands": inserter::hands(self.db(), &self.config),
-            "default_amount": {"item": self.config.default_amount(false), "fluid": self.config.default_amount(true)},
+            "default_amount": {"item": amount(false, false), "fluid": amount(true, false), "power": amount(false, true)},
             "own_recipes": self.own_recipes(),
             "workshops": workshops,
         }))
@@ -357,6 +358,7 @@ impl Page {
             "outputs": flows(&plan.outputs),
             "surplus": flows(&plan.surplus),
             "electricity": plan.electricity,
+            "electricity_made": plan.electricity_made,
             "pollution": plan.pollution,
             "graph": graph_json(&graph(plan), |_| false),
             "fuel": flows(&plan.fuel),
@@ -420,6 +422,40 @@ fn flows(list: &[Flow]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::MutexGuard;
+
+    static LOCK: Mutex<()> = Mutex::new(());
+
+    struct Site {
+        app: App,
+        home: PathBuf,
+        _lock: MutexGuard<'static, ()>,
+    }
+
+    impl Site {
+        fn new() -> Site {
+            let lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let home = std::env::temp_dir().join(format!("fac-web-test-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            // SAFETY: inside src only the tests with a Site read FAC_HOME, and each of them holds LOCK.
+            unsafe { std::env::set_var("FAC_HOME", &home) };
+            Site { app: App { dbs: Mutex::new(BTreeMap::new()), fonts: None, port: 0 }, home, _lock: lock }
+        }
+
+        fn get(&self, path: &str) -> Value {
+            self.app.api(Method::Get, path, "").unwrap().unwrap()
+        }
+
+        fn post(&self, path: &str, body: Value) -> Result<Value> {
+            Ok(self.app.api(Method::Post, path, &body.to_string())?.unwrap())
+        }
+    }
+
+    impl Drop for Site {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.home);
+        }
+    }
 
     #[test]
     fn icon_path_stays_inside_the_folder() {
@@ -447,14 +483,8 @@ mod tests {
 
     #[test]
     fn inserters_on_the_page() {
-        let home = std::env::temp_dir().join(format!("fac-web-inserters-{}", std::process::id()));
-        // SAFETY: no other test inside src reads FAC_HOME.
-        unsafe { std::env::set_var("FAC_HOME", &home) };
-        let app = App { dbs: Mutex::new(BTreeMap::new()), fonts: None, port: 0 };
-        let get = |path: &str| app.api(Method::Get, path, "").unwrap().unwrap();
-        let post = |path: &str, body: Value| app.api(Method::Post, path, &body.to_string()).unwrap().unwrap();
-
-        let state = get("/api/state");
+        let site = Site::new();
+        let state = site.get("/api/state");
         assert_eq!(state["inserters"]["fast-inserter"], json!({"hand": 1, "from_belt": 2.5, "to_belt": 2.5}));
         assert_eq!(state["hands"], json!({
             "inserter_hand": {"now": 1, "min": 1, "max": 4},
@@ -467,16 +497,67 @@ mod tests {
             "goals": [{"item": "iron-plate", "amount": "15/s"}],
             "lines": [{"recipe": "iron-plate"}],
         });
-        let saved = post("/api/workshop", json!({"workshop": plates}));
+        let saved = site.post("/api/workshop", json!({"workshop": plates})).unwrap();
         assert_eq!(saved["plan"]["inserter"], "stack-inserter");
         assert_eq!(saved["plan"]["lines"][0]["inserters"], json!({"input": 1, "output": 1, "total": 48}));
 
-        post("/api/config", json!({"key": "space_age", "value": "false"}));
-        let saved = post("/api/workshop", json!({"workshop": plates, "old_name": "Plates"}));
+        site.post("/api/config", json!({"key": "space_age", "value": "false"})).unwrap();
+        let saved = site.post("/api/workshop", json!({"workshop": plates, "old_name": "Plates"})).unwrap();
         assert_eq!(saved["workshop"]["inserter"], "stack-inserter");
         assert_eq!(saved["plan"]["inserter"], "inserter");
-        assert_eq!(get("/api/state")["hands"]["inserter_hand"]["max"], 3);
-        std::fs::remove_dir_all(home).unwrap();
+        assert_eq!(site.get("/api/state")["hands"]["inserter_hand"]["max"], 3);
+    }
+
+    #[test]
+    fn places_in_the_crafting_menu() {
+        let site = Site::new();
+        let data = site.get("/api/data");
+        let table = |name: &str| data["db"][name].as_object().unwrap();
+        for (name, place) in table("items").iter().chain(table("recipes")) {
+            assert!(place["subgroup"].is_string() && place["order"].is_u64(), "{name}: {place}");
+            let group = &table("groups")[place["group"].as_str().unwrap()];
+            assert!(group["title"].is_string() && group["order"].is_u64(), "{name}: {group}");
+        }
+        let cracking = &table("recipes")["light-oil-cracking"];
+        assert_eq!((&cracking["group"], &cracking["subgroup"]), (&json!("intermediate-products"), &json!("fluid-recipes")));
+
+        let title = |data: &Value| data["db"]["groups"]["intermediate-products"]["title"].clone();
+        let russian = i18n::with(Lang::Ru, || site.get("/api/data"));
+        assert_eq!(title(&data), "Intermediate products");
+        assert_eq!(title(&russian), cache::built_in(true).translations[&Lang::Ru]["groups"]["intermediate-products"]);
+    }
+
+    #[test]
+    fn power_plant_on_the_page() {
+        let site = Site::new();
+        assert_eq!(site.get("/api/state")["default_amount"], json!({"item": "1/s", "fluid": "100/s", "power": "10MW"}));
+
+        let lines = ["power:steam-engine", "power:boiler", "pump:water"].map(|recipe| json!({"recipe": recipe}));
+        let plant = json!({"name": "Plant", "goals": [{"item": "electricity", "amount": "40MW"}], "lines": lines});
+        let saved = site.post("/api/workshop", json!({"workshop": plant})).unwrap();
+        assert_eq!(saved["workshop"]["goals"][0]["amount"], "40MW");
+        assert_eq!(saved["plan"]["outputs"], json!([{"item": "electricity", "rate": 40.0}]));
+        assert_eq!((&saved["plan"]["electricity_made"], &saved["plan"]["electricity"]), (&json!(40e6), &json!(0.0)));
+        assert_eq!(site.get("/api/state")["workshops"], json!([saved]));
+    }
+
+    #[test]
+    fn amounts_in_wrong_units_are_refused() {
+        let site = Site::new();
+        let shop = |item: &str, amount: &str| json!({"name": "Shop", "goals": [{"item": item, "amount": amount}], "lines": []});
+        site.post("/api/workshop", json!({"workshop": shop("iron-plate", "15/s")})).unwrap();
+        let before = site.get("/api/state");
+        for (item, amount, text) in [
+            ("water", "1b", "\"Water\" is a fluid, its amount is set per second, for example 100/s"),
+            ("electricity", "40/s", "\"Electricity\" is power, its amount is set in megawatts, for example 10MW"),
+            ("iron-plate", "40MW", "\"Iron plate\" is not power, its amount is set per second, for example 15/s"),
+        ] {
+            for old_name in [json!(null), json!("Shop")] {
+                let error = site.post("/api/workshop", json!({"workshop": shop(item, amount), "old_name": old_name})).unwrap_err();
+                assert_eq!(format!("{error:#}"), text);
+            }
+        }
+        assert_eq!(site.get("/api/state"), before);
     }
 
     #[test]
@@ -522,7 +603,10 @@ mod tests {
     #[test]
     fn built_in_icons_work_without_the_game() {
         let nowhere = Path::new("/nonexistent");
-        for path in ["item/iron-plate.png", "recipe/iron-plate.png", "entity/electric-furnace.png", "fluid/water.png", "item/coal.png"] {
+        for path in [
+            "item/iron-plate.png", "recipe/iron-plate.png", "entity/electric-furnace.png", "fluid/water.png", "item/coal.png",
+            "item/electricity.png", "item/heat.png",
+        ] {
             assert!(icon(nowhere, path).unwrap().starts_with(b"\x89PNG"), "{path}");
         }
         assert!(icon(nowhere, "item/no-such-item.png").is_none());

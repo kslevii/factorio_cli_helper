@@ -1,4 +1,4 @@
-use crate::data::{Db, Effect, Energy, Machine, Module, Recipe};
+use crate::data::{Db, Effect, Energy, Machine, Module, Recipe, RecipeKind};
 use serde::{Deserialize, Serialize};
 
 const FLOOR: f64 = -0.8;
@@ -67,15 +67,17 @@ pub fn rates(db: &Db, recipe: &Recipe, setup: &Setup, research_productivity: f64
 
     let quality = machine.quality_speed.get(&setup.quality).copied().unwrap_or(1.0);
     let speed = machine.speed * quality * (1.0 + total.speed);
+    // Measured on engine 2.1.28: a legendary boiler burns 2.5 times more, a legendary furnace does not.
+    let size = if recipe.kind == RecipeKind::Power { quality } else { 1.0 };
     Rates {
         effect: total,
         crafts_per_sec: if recipe.time > 0.0 { speed / recipe.time } else { 0.0 },
-        power: machine.power * (1.0 + total.consumption),
+        power: machine.power * size * (1.0 + total.consumption),
         drain: match machine.energy {
             Energy::Electric { drain } => drain,
             _ => 0.0,
         },
-        pollution: machine.pollution * (1.0 + total.consumption) * (1.0 + total.pollution) * recipe.emissions,
+        pollution: machine.pollution * size * (1.0 + total.consumption) * (1.0 + total.pollution) * recipe.emissions,
     }
 }
 

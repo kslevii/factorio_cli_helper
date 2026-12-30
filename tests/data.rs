@@ -3,6 +3,7 @@ use fac::config::Config;
 use fac::data::{Db, Energy, Kind, RecipeKind};
 use fac::i18n::{self, Lang};
 use fac::save;
+use fac::workshop::Amount;
 use serde_json::{Value, json};
 
 fn dump() -> Value {
@@ -10,7 +11,7 @@ fn dump() -> Value {
         "item": {
             "iron-plate": {"stack_size": 100}, "iron-ore": {"stack_size": 50}, "uranium-ore": {"stack_size": 50},
             "copper-plate": {"stack_size": 100}, "uranium-235": {"stack_size": 100}, "uranium-238": {"stack_size": 100},
-            "used-cell": {"stack_size": 50}, "gear": {"stack_size": 100}, "ice": {"stack_size": 50},
+            "used-cell": {"stack_size": 50}, "glass": {"stack_size": 50}, "gear": {"stack_size": 100}, "ice": {"stack_size": 50},
             "coal": {"stack_size": 50, "fuel_value": "4MJ", "fuel_categories": ["chemical"]},
             "wood": {"stack_size": 100, "fuel_value": "2MJ", "fuel_category": "chemical"},
             "secret": {"stack_size": 1, "hidden": true}
@@ -36,6 +37,9 @@ fn dump() -> Value {
                             {"name": "uranium-238", "amount": 1, "shared_probability": {"min": 0.007, "max": 1.0}}]},
             "reprocessing": {"categories": ["centrifuging"], "ingredients": [{"name": "used-cell", "amount": 5}],
                 "results": [{"name": "uranium-238", "amount": 3}]},
+            "glass-from-cells": {"ingredients": [{"name": "used-cell", "amount": 1}], "results": [{"name": "glass", "amount": 1}]},
+            "glass-from-ore": {"ingredients": [{"name": "iron-ore", "amount": 9}, {"name": "water", "amount": 9}],
+                "results": [{"name": "glass", "amount": 1}, {"name": "copper-plate", "amount": 1}]},
             "make-hot": {"ingredients": [{"name": "acid", "amount": 1}, {"name": "coal", "amount": 1}, {"name": "crude", "amount": 1}],
                 "results": [{"name": "hot", "amount": 50}]},
             "cooling": {"ingredients": [{"name": "hot", "amount": 10}], "results": [{"name": "cold", "amount": 10}]},
@@ -109,6 +113,10 @@ impl Drop for Locale {
 }
 
 fn db(test: &str) -> Db {
+    read(test, &dump())
+}
+
+fn read(test: &str, dump: &Value) -> Db {
     let dir = Locale(std::env::temp_dir().join(format!("fac-test-{}-{test}", std::process::id())));
     let write = |lang: Lang, kind: &str, names: Value| {
         let folder = dir.0.join(lang.code());
@@ -118,13 +126,15 @@ fn db(test: &str) -> Db {
     write(Lang::En, "item", json!({"iron-plate": "Iron plate", "copper-plate": "Copper plate", "iron-ore": "Iron ore",
         "gear": "Green gear", "secret": "Secret", "wood": "Wood"}));
     write(Lang::En, "entity", json!({"iron-ore": "Iron ore", "electric-furnace": "Electric furnace"}));
-    write(Lang::En, "fluid", json!({"water": "Water", "acid": "Acid"}));
+    write(Lang::En, "fluid", json!({"water": "Water", "acid": "Acid", "steam": "Steam"}));
+    write(Lang::En, "item-group", json!({"goods": "Goods", "liquids": "Liquids"}));
     write(Lang::Ru, "item", json!({"iron-plate": "Железная плита", "copper-plate": "Медная плита", "iron-ore": "Железная руда",
         "gear": "Зелёная шестерня", "secret": "Секрет", "wood": "Древесина"}));
     write(Lang::Ru, "entity", json!({"iron-ore": "Железная руда", "electric-furnace": "Электрическая печь"}));
-    write(Lang::Ru, "fluid", json!({"water": "Вода"}));
+    write(Lang::Ru, "fluid", json!({"water": "Вода", "steam": "Пар"}));
+    write(Lang::Ru, "item-group", json!({"goods": "Товары"}));
     let folders = Lang::ALL.map(|lang| (lang, dir.0.join(lang.code())));
-    Db::from_dump(&dump(), &folders, "2.1.28").unwrap()
+    Db::from_dump(dump, &folders, "2.1.28").unwrap()
 }
 
 fn close(a: f64, b: f64) {
@@ -278,8 +288,150 @@ fn orders_recipes() {
     assert_eq!(db.recipes_for("water")[0], "pump:water");
     assert_eq!(db.recipes_for("petroleum")[0], "basic-oil");
     assert_eq!(db.recipes_for("uranium-235"), ["uranium-processing", "kovarex"]);
-    assert_eq!(db.recipes_for("uranium-238"), ["uranium-processing", "reprocessing"], "nothing makes used cells");
+    assert_eq!(db.recipes_for("glass"), ["glass-from-ore", "glass-from-cells"], "nothing makes used cells");
+    assert_eq!(db.recipes_for("uranium-238"), ["uranium-processing", "reprocessing"]);
     assert_eq!(db.recipes_for("hot"), ["make-hot", "reheat", "science"]);
+}
+
+#[test]
+fn places_in_the_crafting_menu() {
+    let mut dump = dump();
+    dump["item-group"] = json!({"goods": {"order": "b"}, "liquids": {"order": "a"}, "other": {"order": "z"}});
+    dump["item-subgroup"] = json!({
+        "parts": {"group": "goods", "order": "a"}, "plates": {"group": "goods", "order": "b"},
+        "oil": {"group": "goods", "order": "c"}, "fluid": {"group": "liquids", "order": "a"}
+    });
+    for (kind, name, subgroup, order) in [
+        ("item", "gear", "parts", "z"), ("item", "iron-plate", "plates", "b"), ("item", "copper-plate", "plates", "a"),
+        ("item", "iron-ore", "plates", "c"), ("fluid", "petroleum", "", "a"), ("fluid", "crude", "", "b"),
+        ("recipe", "cracking", "oil", "b"), ("recipe", "basic-oil", "oil", "a"), ("recipe", "copper-plate", "", "x"),
+    ] {
+        let p = dump[kind][name].as_object_mut().unwrap();
+        p.insert("order".into(), order.into());
+        if !subgroup.is_empty() {
+            p.insert("subgroup".into(), subgroup.into());
+        }
+    }
+    dump["item"]["hidden-part"] = json!({"stack_size": 5, "hidden": true, "subgroup": "plates", "order": "a2"});
+    dump["recipe"]["hidden-part"] = json!({"ingredients": [], "results": [{"name": "hidden-part", "amount": 1}]});
+    let db = read("menu", &dump);
+    let groups: Vec<(&str, &str, u32)> = db.groups.iter().map(|(n, g)| (n.as_str(), g.title.as_str(), g.order)).collect();
+    assert_eq!(groups, [("goods", "Goods", 1), ("liquids", "Liquids", 0), ("other", "other", 2)]);
+    assert_eq!(db.localized(Lang::Ru).groups["goods"].title, "Товары");
+
+    let mut items: Vec<&str> = ["iron-plate", "copper-plate", "gear", "petroleum", "crude", "coal"].to_vec();
+    items.sort_by_key(|i| db.items[*i].order);
+    assert_eq!(items, ["petroleum", "crude", "gear", "copper-plate", "iron-plate", "coal"]);
+    let mut recipes: Vec<&str> = db.recipes.iter().filter(|(_, r)| r.group == "goods").map(|(n, _)| n.as_str()).collect();
+    recipes.sort_by_key(|r| db.recipes[*r].order);
+    let place = |r: &str| db.recipes[r].subgroup.as_str();
+    assert_eq!(recipes, ["gear", "science", "hidden-part", "iron-plate", "mine:iron-ore", "copper-plate", "basic-oil", "cracking"]);
+    assert_eq!(["gear", "copper-plate", "cracking"].map(place), ["parts", "plates", "oil"]);
+}
+
+#[test]
+fn menu_without_groups() {
+    let db = db("no-menu");
+    assert_eq!(db.groups.keys().collect::<Vec<_>>(), ["other"]);
+    assert!(db.items.values().all(|i| i.group == "other") && db.recipes.values().all(|r| r.group == "other"));
+}
+
+#[test]
+fn reads_power_buildings() {
+    let mut dump = dump();
+    let electric = json!({"type": "electric", "usage_priority": "secondary-output"});
+    dump["fluid"]["water"] = json!({"heat_capacity": "2kJ", "default_temperature": 15});
+    dump["fluid"]["steam"] = json!({"heat_capacity": "0.2kJ", "default_temperature": 15});
+    dump["item"]["cell"] = json!({"stack_size": 50, "fuel_value": "8GJ", "fuel_category": "nuclear", "burnt_result": "used-cell"});
+    dump["recipe"]["neutralisation"] = json!({"ingredients": [{"name": "acid", "amount": 100}],
+        "results": [{"name": "steam", "amount": 1000, "temperature": 500}]});
+    dump["boiler"] = json!({
+        "boiler": {"mode": "output-to-separate-pipe", "target_temperature": 165, "energy_consumption": "1.8MW",
+            "fluid_box": {"filter": "water"}, "output_fluid_box": {"filter": "steam"},
+            "energy_source": {"type": "burner", "fuel_categories": ["chemical"], "emissions_per_minute": {"pollution": 30}}},
+        "exchanger": {"mode": "output-to-separate-pipe", "target_temperature": 500, "energy_consumption": "9.7MW",
+            "fluid_box": {"filter": "water"}, "output_fluid_box": {"filter": "steam"}, "energy_source": {"type": "heat"}},
+        "kettle": {"target_temperature": 90, "energy_consumption": "1MW", "fluid_box": {"filter": "water"}, "energy_source": {"type": "void"}},
+        "secret": {"hidden": true, "mode": "output-to-separate-pipe", "target_temperature": 300,
+            "fluid_box": {"filter": "water"}, "output_fluid_box": {"filter": "steam"}}
+    });
+    dump["generator"] = json!({
+        "engine": {"maximum_temperature": 165, "fluid_usage_per_tick": 0.5, "fluid_box": {"filter": "steam"}, "energy_source": electric},
+        "turbine": {"maximum_temperature": 600, "fluid_usage_per_tick": 1, "effectivity": 0.5, "fluid_box": {"filter": "steam"}, "energy_source": electric},
+        "diesel": {"burns_fluid": true, "maximum_temperature": 15, "fluid_usage_per_tick": 1, "fluid_box": {"filter": "steam"}, "energy_source": electric}
+    });
+    dump["reactor"] = json!({
+        "reactor": {"consumption": "40MW", "neighbour_bonus": 0.5, "energy_source": {"type": "burner", "fuel_categories": ["nuclear"]}},
+        "tower": {"consumption": "20MW", "neighbour_bonus": 0, "energy_source": {"type": "burner", "fuel_categories": ["chemical"], "effectivity": 2.5}}
+    });
+    let db = read("power", &dump);
+    let flows = |name: &str| {
+        let r = &db.recipes[name];
+        let inputs: Vec<(&str, f64)> = r.inputs.iter().map(|i| (i.item.as_str(), i.amount)).collect();
+        let outputs: Vec<(&str, f64)> = r.outputs.iter().map(|o| (o.item.as_str(), o.amount)).collect();
+        (r.time, inputs, outputs)
+    };
+    assert_eq!(flows("power:boiler"), (1.0, vec![("water", 6.0)], vec![("steam", 60.0)]));
+    assert_eq!(flows("power:exchanger"), (1.0, vec![("water", 10.0), ("heat", 9.7)], vec![("steam:500", 100.0)]));
+    assert_eq!(flows("power:engine"), (1.0, vec![("steam", 30.0)], vec![("electricity", 0.9)]));
+    assert_eq!(flows("power:turbine"), (1.0, vec![("steam:500", 60.0)], vec![("electricity", 2.91)]));
+    assert_eq!(flows("power:reactor"), (200.0, vec![("cell", 1.0)], vec![("heat", 8000.0), ("used-cell", 1.0)]));
+    assert_eq!(flows("power:reactor:3").2[0], ("heat", 20000.0));
+    assert_eq!(flows("power:tower"), (1.0, vec![], vec![("heat", 20.0)]));
+    assert_eq!(flows("neutralisation:500").2, [("steam:500", 1000.0)]);
+    for name in ["power:kettle", "power:secret", "power:diesel", "power:tower:1", "power:reactor:4", "neutralisation:165"] {
+        assert!(!db.recipes.contains_key(name), "{name}");
+    }
+
+    let boiler = &db.machines["boiler"];
+    assert_eq!(boiler.energy, Energy::Burner { categories: vec!["chemical".into()], effectivity: 1.0 });
+    assert_eq!((boiler.power, boiler.pollution, boiler.quality_speed["legendary"]), (1.8e6, 30.0, 3.0));
+    for name in ["exchanger", "engine", "turbine", "reactor"] {
+        assert_eq!((&db.machines[name].energy, db.machines[name].power), (&Energy::None, 0.0), "{name}");
+    }
+    let russian = db.localized(Lang::Ru);
+    for (name, en, ru) in [
+        ("electricity", "Electricity", "Электричество"),
+        ("steam:500", "Steam 500°C", "Пар 500°C"),
+        ("power:engine", "engine: Electricity", "engine: Электричество"),
+        ("power:reactor", "reactor: Heat", "reactor: Тепло"),
+        ("power:reactor:1", "reactor, 1 neighbour: Heat", "reactor, 1 сосед: Тепло"),
+        ("power:reactor:2", "reactor, 2 neighbours: Heat", "reactor, 2 соседа: Тепло"),
+        ("neutralisation:500", "neutralisation, 500°C", "neutralisation, 500°C"),
+    ] {
+        assert_eq!((db.title(name).as_str(), russian.title(name).as_str()), (en, ru));
+    }
+    assert!(db.items["heat"].power && !db.items["heat"].fluid && db.items["steam:500"].fluid);
+}
+
+#[test]
+fn amounts_of_power() {
+    let read = |text: &str| text.parse::<Amount>().map(|a| (a.to_string(), a.label())).map_err(|e| e.to_string());
+    for (text, file, screen) in [
+        ("40MW", "40MW", "40 MW"), ("40 mw", "40MW", "40 MW"), ("40МВт", "40MW", "40 MW"), ("40000kW", "40MW", "40 MW"),
+        ("1.2GW", "1200MW", "1.2 GW"), ("1,2ГВт", "1200MW", "1.2 GW"), ("500 кВт", "0.5MW", "500 kW"),
+        ("2.01GW", "2010MW", "2.01 GW"), ("4.02GW", "4020MW", "4.02 GW"), ("2.1kW", "0.0021MW", "2.1 kW"),
+    ] {
+        assert_eq!(read(text), Ok((file.into(), screen.into())), "{text}");
+        assert_eq!(read(file).unwrap().0, file);
+    }
+    assert!(read("500W").unwrap_err().starts_with("cannot read the amount"));
+
+    let db = cache::built_in(false);
+    let check = |item: &str, amount: &str| {
+        let error = amount.parse::<Amount>().unwrap().check(&db, item).err();
+        error.map_or(String::new(), |e| e.to_string())
+    };
+    for amount in ["40/s", "40", "60/m", "1b"] {
+        assert_eq!(check("electricity", amount), "\"Electricity\" is power, its amount is set in megawatts, for example 10MW");
+    }
+    for item in ["electricity", "heat"] {
+        assert_eq!((check(item, "40MW"), check(item, "40x")), (String::new(), String::new()));
+    }
+    assert_eq!(check("iron-plate", "40MW"), "\"Iron plate\" is not power, its amount is set per second, for example 15/s");
+    assert_eq!(check("water", "40MW"), "\"Water\" is not power, its amount is set per second, for example 15/s");
+    assert_eq!(check("water", "1b"), "\"Water\" is a fluid, its amount is set per second, for example 100/s");
+    assert_eq!(check("iron-plate", "1b"), "");
 }
 
 #[test]
@@ -290,6 +442,7 @@ fn raw_materials_are_mined_or_have_no_recipe() {
         for (item, raw) in [
             ("coal", true), ("water", true), ("crude-oil", true), ("stone", true), ("wood", true),
             ("heavy-oil", false), ("sulfuric-acid", false), ("copper-cable", false), ("stone-brick", false),
+            ("steam", false), ("electricity", false), ("heat", false),
         ] {
             assert_eq!(config.is_raw(&db, item), raw, "{item}, Space Age: {space_age}");
         }

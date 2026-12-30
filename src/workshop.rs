@@ -38,6 +38,7 @@ pub enum Amount {
     PerMinute(f64),
     Belts(f64),
     Machines(f64),
+    Megawatts(f64),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -59,7 +60,9 @@ impl FromStr for Amount {
         let text = text.trim().to_lowercase().replace(',', ".");
         let end = text.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(text.len());
         let bad = || anyhow!(tr!("cannot read the amount \"{text}\". Examples: 15/s, 900/m, 1b (belt), 10x (machines)", text = text));
-        let n: f64 = text[..end].parse().map_err(|_| bad())?;
+        // The exponent is added to the text, because 2.01 * 1000.0 is 2009.9999999999998.
+        let read = |exponent: &str| format!("{}{exponent}", &text[..end]).parse::<f64>().map_err(|_| bad());
+        let n = read("")?;
         if !n.is_finite() || n <= 0.0 {
             bail!(tr!("the amount must be greater than zero"));
         }
@@ -70,6 +73,9 @@ impl FromStr for Amount {
             "/h" | "/ч" | "/час" => Amount::PerSecond(n / 3600.0),
             "b" | "belt" | "belts" => Amount::Belts(n),
             "x" | "х" => Amount::Machines(n),
+            "kw" | "квт" => Amount::Megawatts(read("e-3")?),
+            "mw" | "мвт" => Amount::Megawatts(n),
+            "gw" | "гвт" => Amount::Megawatts(read("e3")?),
             u if u.starts_with("конв") => Amount::Belts(n),
             u if u.starts_with("маш") => Amount::Machines(n),
             _ => return Err(bad()),
@@ -97,6 +103,7 @@ impl fmt::Display for Amount {
             Amount::PerMinute(n) => write!(f, "{n}/m"),
             Amount::Belts(n) => write!(f, "{n}b"),
             Amount::Machines(n) => write!(f, "{n}x"),
+            Amount::Megawatts(n) => write!(f, "{n}MW"),
         }
     }
 }
@@ -109,12 +116,25 @@ impl Amount {
             Amount::PerMinute(n) => format!("{}/min", crate::report::num(*n)),
             Amount::Belts(n) => count(*n, "belt"),
             Amount::Machines(n) => count(*n, "machine"),
+            Amount::Megawatts(n) => crate::report::watts(n * 1e6),
         }
     }
 
     pub fn check(&self, db: &Db, item: &str) -> Result<()> {
-        if matches!(self, Amount::Belts(_)) && db.items.get(item).is_some_and(|i| i.fluid) {
-            bail!(tr!("\"{item}\" is a fluid, its amount is set per second, for example 100/s", item = db.title(item)));
+        let (fluid, power) = db.items.get(item).map_or((false, false), |i| (i.fluid, i.power));
+        match self {
+            Amount::Machines(_) => {}
+            Amount::Megawatts(_) if power => {}
+            _ if power => {
+                bail!(tr!("\"{item}\" is power, its amount is set in megawatts, for example 10MW", item = db.title(item)));
+            }
+            Amount::Megawatts(_) => {
+                bail!(tr!("\"{item}\" is not power, its amount is set per second, for example 15/s", item = db.title(item)));
+            }
+            Amount::Belts(_) if fluid => {
+                bail!(tr!("\"{item}\" is a fluid, its amount is set per second, for example 100/s", item = db.title(item)));
+            }
+            _ => {}
         }
         Ok(())
     }

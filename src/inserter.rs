@@ -78,13 +78,13 @@ pub fn chosen<'a>(db: &'a Db, config: &Config, workshop: &Workshop) -> Option<&'
 pub fn count(db: &Db, config: &Config, inserter: &str, line: &LinePlan) -> Option<Count> {
     let (speed, recipe) = (at_belt(db, config, db.inserters.get(inserter)?), db.recipes.get(&line.recipe)?);
     let solid = |flows: &[Flow]| -> f64 {
-        flows.iter().filter(|f| db.items.get(&f.item).is_some_and(|i| !i.fluid)).map(|f| f.rate).sum()
+        flows.iter().filter(|f| db.items.get(&f.item).is_some_and(|i| !i.fluid && !i.power)).map(|f| f.rate).sum()
     };
     let per_machine = |rate: f64, speed: f64| {
         if line.machines > 0.0 { (rate / line.machines / speed - 1e-6).ceil().max(0.0) as u32 } else { 0 }
     };
     let input = per_machine(solid(&line.inputs) + line.fuel.as_ref().map_or(0.0, |f| f.rate), speed.from_belt);
     // Mining drills put the ore on a belt themselves.
-    let output = if recipe.kind == RecipeKind::Craft { per_machine(solid(&line.outputs), speed.to_belt) } else { 0 };
+    let output = if recipe.kind == RecipeKind::Mining { 0 } else { per_machine(solid(&line.outputs), speed.to_belt) };
     Some(Count { input, output, total: line.machines_ceil() * (input + output) })
 }

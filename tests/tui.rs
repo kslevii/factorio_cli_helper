@@ -76,6 +76,7 @@ fn db() -> Db {
                 allow_consumption: true,
                 max_productivity: 3.0,
                 emissions: 1.0,
+                ..Default::default()
             },
         );
     };
@@ -256,6 +257,49 @@ fn bad_amount_is_reported_and_can_be_fixed() {
     app.on_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
     enter(&mut app, "15/s");
     assert_eq!(app.workshops().len(), 1);
+}
+
+#[test]
+fn power_plant_from_the_keyboard() {
+    let _home = Home::new();
+    let mut app = App::new(cache::built_in(true), Config::load().unwrap()).unwrap();
+    press(&mut app, KeyCode::Char('n'));
+    enter(&mut app, "electr");
+    assert!(screen(&mut app, 80, 24).contains("40MW megawatts"));
+    enter(&mut app, "40/s");
+    let error = "\"Electricity\" is power, its amount is set in megawatts, for example 10MW";
+    assert_eq!(app.status(), Some(error));
+    assert!(app.workshops().is_empty() && screen(&mut app, 80, 24).contains("40MW megawatts"));
+    app.on_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    enter(&mut app, "40mw");
+    let saved = workshop::load_all().unwrap();
+    assert_eq!((saved[0].goals[0].amount, saved[0].lines[0].recipe.as_str()), (Amount::Megawatts(40.0), "power:steam-engine"));
+    press(&mut app, KeyCode::Char('c'));
+    for (w, h) in [(80, 24), (140, 40)] {
+        let text = screen(&mut app, w, h);
+        for part in ["Electricity  40 MW ", "Steam engine", "45", "Electricity made: 40 MW", "Fuel: Coal 10/s"] {
+            assert!(text.contains(part), "{w}x{h}: no \"{part}\"\n{text}");
+        }
+    }
+    let mut own = workshop::load_all().unwrap().remove(0);
+    own.goals[0].amount = Amount::Machines(40.0);
+    workshop::save(&own).unwrap();
+    let mut app = App::new(cache::built_in(true), Config::load().unwrap()).unwrap();
+    let text = screen(&mut app, 140, 40);
+    assert!(text.contains("40 machines = 36 MW"), "{text}");
+    while app.focus() != Focus::Lines {
+        press(&mut app, KeyCode::Tab);
+    }
+    press(&mut app, KeyCode::Char('r'));
+    let text = screen(&mut app, 140, 40);
+    assert!(text.contains("60 Steam 500°C -> 5.82 MJ Electricity"), "{text}");
+
+    own.goals[0] = Goal { item: "heat".into(), amount: Amount::Megawatts(412.4) };
+    own.lines[0].recipe = "power:nuclear-reactor".into();
+    workshop::save(&own).unwrap();
+    let mut app = App::new(cache::built_in(true), Config::load().unwrap()).unwrap();
+    let text = screen(&mut app, 80, 24);
+    assert!(text.contains("412.4 MW+"), "the unit is cut\n{text}");
 }
 
 #[test]
@@ -631,17 +675,23 @@ fn own_inserter_survives_a_change_in_the_terminal() {
 #[test]
 fn unit_of_a_new_goal() {
     let mut config = Config::default();
-    assert_eq!(config.default_amount(false), Amount::PerSecond(1.0));
-    for (text, unit, item, fluid) in [
-        ("minute", Unit::Minute, "60/m", "6000/m"),
-        ("belt", Unit::Belt, "1b", "100/s"),
-        ("machine", Unit::Machine, "1x", "1x"),
-        ("", Unit::Second, "1/s", "100/s"),
+    let amounts = |config: &Config| {
+        [(false, false), (true, false), (false, true)]
+            .map(|(fluid, power)| config.default_amount(&Item { fluid, power, ..Default::default() }).to_string())
+    };
+    assert_eq!(amounts(&config), ["1/s", "100/s", "10MW"]);
+    for (text, unit, want) in [
+        ("minute", Unit::Minute, ["60/m", "6000/m", "10MW"]),
+        ("belt", Unit::Belt, ["1b", "100/s", "10MW"]),
+        ("machine", Unit::Machine, ["1x", "1x", "1x"]),
+        ("", Unit::Second, ["1/s", "100/s", "10MW"]),
     ] {
         config.set(&db(), "unit", text).unwrap();
         assert_eq!(config.unit, unit);
-        assert_eq!([config.default_amount(false), config.default_amount(true)].map(|a| a.to_string()), [item, fluid]);
-        assert_eq!(item.parse::<Amount>().unwrap(), config.default_amount(false));
+        assert_eq!(amounts(&config), want);
+        for amount in want {
+            assert_eq!(amount.parse::<Amount>().unwrap().to_string(), amount);
+        }
     }
     assert!(config.set(&db(), "unit", "hour").is_err());
 }

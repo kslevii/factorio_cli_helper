@@ -1,11 +1,12 @@
 import {
-  api, attempt, byId, data, db, decimal, flatten, h, image, itemIcon, lang, languages, load, locale, machineIcon, num, parseNumber, percent,
-  percentInput, perSecond, qualityIcon, recipeIcon, setState, setTotal, share, slot, smog, state, svg, title, toast, total, tr, watts,
+  api, attempt, byId, data, db, decimal, flatten, h, image, isPower, itemIcon, itemRate, lang, languages, load, locale, machineIcon, num, numbered,
+  parseNumber, percent, percentInput, perSecond, qualityIcon, recipeIcon, setState, setTotal, share, slot, smog, state, svg, title, toast, total, tr,
+  watts,
 } from "./core.js";
-import type { Child, Lang } from "./core.js";
+import type { Child, Lang, Props } from "./core.js";
 import { flowView } from "./graph.js";
 import type {
-  BeaconSet, Drawing, Entry, Flow, FlowRow, Goal, Line, LinePlan, MachineRow, ModuleStack, Plan, SaveFile, ScanResult, State,
+  BeaconSet, Drawing, Entry, Flow, FlowRow, Goal, Line, LinePlan, MachineRow, ModuleStack, Place, Plan, SaveFile, ScanResult, State,
   Surface, Workshop,
 } from "./types.js";
 
@@ -23,16 +24,23 @@ const scan: { saves: SaveFile[] | null; loading: boolean; busy: boolean; name: s
   saves: null, loading: false, busy: false, name: "", result: null,
 };
 
-const units = () => ({ s: tr("per second"), m: tr("per minute"), b: tr("belts"), x: tr("machines") });
+function units(item: string): Record<string, string> {
+  if (isPower(item)) return { MW: tr("MW"), x: tr("machines") };
+  const all = { s: tr("per second"), m: tr("per minute"), x: tr("machines") };
+  return db().items[item]?.fluid ? all : { s: all.s, m: all.m, b: tr("belts"), x: all.x };
+}
 function splitAmount(text: string): { n: number; unit: string } {
   const [, n, unit] = text.match(/^([\d.]+)(.*)$/) ?? ["", "", ""];
-  return { n: Number(n), unit: unit === "/m" ? "m" : unit === "b" || unit === "x" ? unit : "s" };
+  return { n: Number(n), unit: unit === "/m" ? "m" : ["b", "x", "MW"].includes(unit) ? unit : "s" };
 }
 function joinAmount(n: number, unit: string): string {
   return n + (unit === "s" ? "/s" : unit === "m" ? "/m" : unit);
 }
 
-const defaultAmount = (item: string): string => state.default_amount[db().items[item].fluid ? "fluid" : "item"];
+function defaultAmount(item: string): string {
+  const { power, fluid } = db().items[item];
+  return state.default_amount[power ? "power" : fluid ? "fluid" : "item"];
+}
 const usualRecipe = (item: string): string => state.own_recipes[item] ?? data.recipes_for[item][0];
 
 const current = (name = page.name): Entry | undefined => state.workshops.find((e) => e.workshop.name === name);
@@ -115,33 +123,47 @@ dialog.addEventListener("click", (e) => {
 
 const plain = (text: string): string => text.toLowerCase().replaceAll("ё", "е").replace(/пластин\S*/g, "плит");
 
-function itemPicker(choose: (item: string) => unknown, autofocus = false): Child {
-  const items = Object.keys(db().items).filter((i) => data.recipes_for[i]?.length);
-  const list = h("div", { class: "grid" });
-  const input = h("input", { class: "search", type: "search", autofocus, placeholder: tr("Item name"), "aria-label": tr("Item search") });
-  let found: string[] = [];
+interface Choice extends Place {
+  name: string;
+  found: string;
+  icon: () => Child;
+  row: () => Child;
+}
+
+let openGroup = "";
+function picker(label: string, hint: string, autofocus: boolean, choices: Choice[], choose: (name: string) => unknown, used: string[] = []): HTMLElement {
+  choices.sort((a, b) => a.order - b.order);
+  const groups = Object.keys(db().groups).filter((g) => choices.some((c) => c.group === g)).sort((a, b) => db().groups[a].order - db().groups[b].order);
+  const input = h("input", { class: "search", type: "search", autofocus, placeholder: hint, "aria-label": label });
+  const button = (c: Choice, kind: string, props: Props, ...children: Child[]) =>
+    h("button", { class: kind + (used.includes(c.name) ? " on" : ""), type: "button", onclick: () => choose(c.name), ...props }, children);
+  const tabs = groups.map((g) => h("button", { type: "button", onclick: () => { openGroup = g; input.value = ""; update(); } }, db().groups[g].title));
+  const pages = groups.map((g) => h("div", { class: "menu" }, choices.filter((c) => c.group === g).map((c, i, all) =>
+    button(c, "slot", { title: c.title, "aria-label": c.title, style: c.subgroup !== all[i - 1]?.subgroup && "grid-column-start: 1" }, c.icon()))));
+  const list = h("div", { class: "found" });
+  let found: Choice[] = [];
   const update = () => {
     const words = plain(input.value).split(/\s+/).filter(Boolean);
-    found = items
-      .map((name) => ({ name, text: plain(title(name)) }))
-      .filter(({ name, text }) => words.every((w) => text.includes(w) || name.includes(w)))
-      .sort((a, b) => (words.length ? a.text.length - b.text.length : db().items[a.name].order - db().items[b.name].order))
-      .map((x) => x.name);
-    list.replaceChildren(
-      ...(words.length
-        ? found.slice(0, 40).map((name) =>
-            h("button", { class: "pick", type: "button", onclick: () => choose(name) }, slot(itemIcon(name)), title(name)))
-        : found.map((name) =>
-            h("button", { class: "slot", type: "button", title: title(name), "aria-label": title(name), onclick: () => choose(name) }, itemIcon(name)))),
-    );
-    if (!found.length) list.replaceChildren(h("p", { class: "sub" }, tr("Nothing found")));
+    found = !words.length ? [] : choices.filter((c) => words.every((w) => c.found.includes(w))).sort((a, b) => a.title.length - b.title.length);
+    const open = words.length ? null : groups.includes(openGroup) ? openGroup : groups[0];
+    groups.forEach((g, i) => { tabs[i].setAttribute("aria-pressed", String(g === open)); pages[i].classList.toggle("open", g === open); });
+    list.classList.toggle("open", words.length > 0);
+    list.replaceChildren(...(found.length ? found.slice(0, 40).map((c) => button(c, "pick", {}, c.row())) : [h("p", { class: "sub" }, tr("Nothing found"))]));
+    list.scrollTop = 0;
   };
   input.addEventListener("input", update);
   input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && input.value && found[0]) choose(found[0]);
+    if (e.key === "Enter" && found[0]) choose(found[0].name);
   });
   update();
-  return [input, list];
+  return h("div", { class: "picker" }, input, h("div", { class: "tabs", role: "group" }, tabs), h("div", { class: "pages" }, pages, list));
+}
+
+function itemPicker(choose: (item: string) => unknown, autofocus = false): Child {
+  const items = Object.entries(db().items).filter(([name]) => data.recipes_for[name]?.length);
+  return picker(tr("Item search"), tr("Item name"), autofocus, items.map(([name, item]) => ({
+    ...item, name, found: `${plain(item.title)} ${name}`, icon: () => itemIcon(name), row: () => [slot(itemIcon(name)), item.title],
+  })), choose);
 }
 const pickItem = (heading: string, choose: (item: string) => unknown): void => openDialog(heading, itemPicker(choose, true));
 
@@ -264,18 +286,35 @@ function qualityRow(current: string, choose: (quality: string) => unknown): Chil
       "aria-pressed": String(name === current), onclick: () => choose(name) }, image(`quality/${name}`, name))));
 }
 
+function recipeRow(name: string, icon = recipeIcon(name)): Child {
+  const r = db().recipes[name];
+  return [slot(icon), r.title,
+    h("span", { class: "row small" }, r.inputs.map((i) => slot(itemIcon(i.item), { count: i.amount, label: title(i.item) }))),
+    h("span", { class: "sub nowrap" }, tr("{n} s", { n: num(r.time) }))];
+}
+
 function pickRecipe(index: number): void {
   const { workshop } = entry();
   const line = workshop.lines[index];
   const item = db().recipes[line.recipe]?.outputs[0]?.item;
-  openDialog(tr("Recipe"), h("div", {}, (data.recipes_for[item] || []).map((name) => {
-    const r = db().recipes[name];
-    return h("button", { class: "pick", type: "button", "aria-pressed": String(name === line.recipe),
-      onclick: () => { closeDialog(); edit((w) => { w.lines[index] = { recipe: name }; }); } },
-      slot(recipeIcon(name)), r.title,
-      h("span", { class: "row small" }, r.inputs.map((i) => slot(itemIcon(i.item), { count: i.amount, label: title(i.item) }))),
-      h("span", { class: "sub" }, tr("{n} s", { n: num(r.time) })));
-  })));
+  openDialog(tr("Recipe"), h("div", {}, (data.recipes_for[item] || []).map((name) =>
+    h("button", { class: "pick", type: "button", "aria-pressed": String(name === line.recipe),
+      onclick: () => { closeDialog(); edit((w) => { w.lines[index] = { recipe: name }; }); } }, recipeRow(name)))));
+}
+
+function addRecipe(): void {
+  const used = entry().workshop.lines.map((l) => l.recipe);
+  const choices = Object.entries(db().recipes).filter(([name]) => data.machines_for[name].length).map(([name, recipe]) => {
+    // Many buildings give electricity and heat, so here they are told apart by their own pictures.
+    const icon = () => (recipe.kind === "Power" ? numbered(machineIcon(data.machines_for[name][0]), name) : recipeIcon(name));
+    const products = recipe.outputs.map((o) => title(o.item));
+    return { ...recipe, name, found: `${plain([recipe.title, ...products].join(" "))} ${name}`, icon, row: () => recipeRow(name, icon()) };
+  });
+  openDialog(tr("Add a recipe"), picker(tr("Recipe search"), tr("Recipe or product"), true, choices, (name) => {
+    if (used.includes(name)) return toast(tr("The workshop already has this recipe"));
+    closeDialog();
+    edit((w) => { w.lines.push({ recipe: name }); });
+  }, used));
 }
 
 function pickMachine(index: number): void {
@@ -423,10 +462,8 @@ function pickBeacons(index: number): void {
 
 function goalView(goal: Goal, index: number, single: boolean): HTMLElement {
   const { n, unit } = splitAmount(goal.amount);
-  const fluid = db().items[goal.item]?.fluid;
   const input = h("input", { type: "text", inputmode: "decimal", value: decimal(n), "aria-label": tr("Amount: {item}", { item: title(goal.item) }) });
-  const select = h("select", { "aria-label": tr("Unit") }, Object.entries(units())
-    .filter(([key]) => !(fluid && key === "b"))
+  const select = h("select", { "aria-label": tr("Unit") }, Object.entries(units(goal.item))
     .map(([key, label]) => h("option", { value: key, selected: key === unit }, label)));
   const apply = () => edit((w) => {
     const value = parseNumber(input.value.trim());
@@ -440,12 +477,12 @@ function goalView(goal: Goal, index: number, single: boolean): HTMLElement {
     !single && h("button", { class: "quiet", type: "button", onclick: () => edit((w) => { w.goals.splice(index, 1); }) }, tr("Remove")));
 }
 
-const belts = (f: Flow): string => (db().items[f.item]?.fluid ? "" : num(f.rate / state.belt_rate));
+const belts = (f: Flow): string => (db().items[f.item]?.fluid || isPower(f.item) ? "" : num(f.rate / state.belt_rate));
 
 function flowCell(flow: Flow): HTMLElement {
   const { belt } = state.config;
   const count = belts(flow);
-  return h("div", { class: "pair small" }, itemIcon(flow.item), h("span", { class: "rate", title: title(flow.item) }, perSecond(flow.rate)),
+  return h("div", { class: "pair small" }, itemIcon(flow.item), h("span", { class: "rate", title: title(flow.item) }, itemRate(flow.item, flow.rate)),
     count && h("span", { class: "belts", title: tr("Full belts, {belt}: {n}", { belt: title(belt), n: count }) }, itemIcon(belt), count));
 }
 
@@ -503,7 +540,7 @@ function flowTable(heading: string, flows: Flow[], action?: (flow: Flow) => Chil
     h("thead", {}, h("tr", {}, h("th", {}, tr("Item")), h("th", { class: "num" }, tr("Per second")), h("th", { class: "num" }, tr("Belts")), action && h("th", {}))),
     h("tbody", {}, flows.map((f) => h("tr", {},
       h("td", {}, h("div", { class: "pair small" }, slot(itemIcon(f.item)), title(f.item))),
-      h("td", { class: "num" }, num(f.rate)), h("td", { class: "num" }, belts(f)),
+      h("td", { class: "num" }, isPower(f.item) ? itemRate(f.item, f.rate) : num(f.rate)), h("td", { class: "num" }, belts(f)),
       action && h("td", { class: "num" }, action(f))))))));
 }
 
@@ -534,6 +571,7 @@ function shopView(): Child[] {
   return [
     h("div", { class: "head" }, rename,
       h("button", { class: "btn", type: "button", onclick: addGoal }, tr("Add a goal")),
+      h("button", { class: "btn", type: "button", onclick: addRecipe }, tr("Add a recipe")),
       plan.imports.some((f) => data.recipes_for[f.item]?.length) && h("button", { class: "btn", type: "button", onclick: () => expand() }, tr("Whole chain to raw materials")),
       h("button", { class: "btn danger", type: "button", onclick: () => removeShop(open) }, tr("Delete workshop"))),
     h("div", { class: "goals" }, workshop.goals.map((g, i) => goalView(g, i, workshop.goals.length === 1))),
@@ -571,6 +609,7 @@ function energyPanel(plan: Plan): HTMLElement {
   };
   return h("section", { class: "panel" }, h("h2", {}, tr("Energy and pollution")), h("dl", { class: "facts" },
     h("dt", {}, tr("Electricity")), h("dd", {}, plan.electricity ? powerText(plan.electricity, hasBeacons(plan)) : tr("not needed")),
+    plan.electricity_made > 0 && [h("dt", {}, tr("Electricity made")), h("dd", {}, watts(plan.electricity_made))],
     h("dt", {}, tr("Pollution")), h("dd", {}, plan.pollution ? smog(plan.pollution) : tr("none")),
     plan.fuel.length ? [h("dt", {}, tr("Fuel")), h("dd", {}, plan.fuel.map(fuel))] : null));
 }
@@ -587,6 +626,7 @@ function totalView(): Child[] {
   const sum = <T>(list: T[], get: (item: T) => number): number => list.reduce((s, x) => s + get(x), 0);
   const built = (plan: Plan): number => sum(plan.lines, (l) => l.build);
   const electricity = sum(shops, (s) => s.plan.electricity);
+  const made = sum(shops, (s) => s.plan.electricity_made);
   const pollution = sum(shops, (s) => s.plan.pollution);
   const merged = (lists: Flow[][]): Flow[] => {
     const all = new Map<string, number>();
@@ -632,7 +672,7 @@ function totalView(): Child[] {
     h("div", { class: "head" }, h("h1", {}, tr("All workshops"))),
     !shops.length ? h("p", { class: "empty" }, tr("No workshops yet, nothing to add up.")) : h("div", { class: "stack" },
       h("section", { class: "panel" }, h("dl", { class: "totals" },
-        [[tr("Electricity"), powerText(electricity, beacons)], [tr("Pollution"), smog(pollution)], [tr("Machine count"), num(sum(shops, (s) => built(s.plan)))]]
+        [[tr("Electricity"), powerText(electricity, beacons)], ...(made > 0 ? [[tr("Electricity made"), watts(made)]] : []), [tr("Pollution"), smog(pollution)], [tr("Machine count"), num(sum(shops, (s) => built(s.plan)))]]
           .map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd", {}, v))),
         fuel.length ? h("div", {}, h("dt", {}, tr("Fuel")), h("dd", {}, fuelList(fuel))) : null)),
       tabs(),

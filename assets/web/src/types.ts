@@ -3,17 +3,22 @@ export interface Flow {
   rate: number;
 }
 
-export interface Item {
+export interface Place {
   title: string;
-  fluid: boolean;
-  fuel_value: number;
-  fuel_categories: string[];
+  group: string;
+  subgroup: string;
   order: number;
 }
 
-export interface Recipe {
-  title: string;
-  kind: "Craft" | "Mining" | "Pump";
+export interface Item extends Place {
+  fluid: boolean;
+  power: boolean;
+  fuel_value: number;
+  fuel_categories: string[];
+}
+
+export interface Recipe extends Place {
+  kind: "Craft" | "Mining" | "Pump" | "Power";
   time: number;
   inputs: { item: string; amount: number }[];
   outputs: { item: string; amount: number }[];
@@ -38,6 +43,7 @@ export interface Db {
   belts: Record<string, { title: string; speed: number }>;
   inserters: Record<string, { title: string; swing: number; hand: number; max_hand: number }>;
   qualities: Record<string, { title: string; level: number }>;
+  groups: Record<string, { title: string; order: number }>;
 }
 
 export interface Data {
@@ -132,6 +138,7 @@ export interface Plan extends Drawing {
   outputs: Flow[];
   surplus: Flow[];
   electricity: number;
+  electricity_made: number;
   pollution: number;
   fuel: Flow[];
   warnings: string[];
@@ -166,7 +173,7 @@ export interface State {
   belt_rate: number;
   inserters: Record<string, { hand: number; from_belt: number; to_belt: number }>;
   hands: Partial<Record<"inserter_hand" | "bulk_inserter_hand", { now: number; min: number; max: number }>>;
-  default_amount: { item: string; fluid: string };
+  default_amount: { item: string; fluid: string; power: string };
   own_recipes: Record<string, string>;
   workshops: Entry[];
 }
